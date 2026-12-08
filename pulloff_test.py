@@ -67,6 +67,10 @@ class TestConfig:
     noslip_iterations: float = 5   # removes contact chatter of the caged object
     gravity: float = 0.0
     derate_every: float = 10       # steps between cup-force updates (with a force model)
+    # Sliding friction of the arm links. MuJoCo uses the MAX of the two geoms'
+    # friction, and link geoms default to 1.0, so with the default the object
+    # friction (0.5-1.0) never matters and every arm contact has mu = 1.
+    arm_friction: float = 1.0
 
 
 def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | None = None) -> mujoco.MjModel:
@@ -94,6 +98,10 @@ def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | No
         raise ValueError("contact_timeconst must be >= 2 * timestep")
     m.geom_solref[:] = [cfg.contact_timeconst, 1.0]
     m.opt.noslip_iterations = int(cfg.noslip_iterations)
+    for g in range(m.ngeom):
+        bname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g]) or ""
+        if bname.startswith("link"):  # link shells only; cups are bodies named cup*
+            m.geom_friction[g, 0] = cfg.arm_friction
     return m
 
 
@@ -112,7 +120,7 @@ def _direction(name, obj_pos: np.ndarray) -> np.ndarray:
 
 
 def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = None,
-             force_model=None, direction=None) -> dict:
+             force_model=None, direction=None, probe=None) -> dict:
     """One wrap-release-pull run. `direction` overrides cfg.direction."""
     direction = cfg.direction if direction is None else direction
     # +y face of the straight arm at height z: link i spans z from its base,
@@ -222,6 +230,8 @@ def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = No
     if force_model is not None:
         derate()
     held_factors = list(factors.values())
+    if probe is not None:
+        probe(m, d, "released", 0.0)
 
     # 4: ramp the pull force
     u = _direction(direction, p0)
@@ -231,6 +241,8 @@ def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = No
         f += cfg.force_rate * dt
         d.xfrc_applied[obj, :3] = f * u
         step()
+        if probe is not None and step_no[0] % 50 == 0:
+            probe(m, d, "pull", f)
         if not np.all(np.isfinite(d.qpos)):
             raise RuntimeError("simulation diverged; reduce timestep")
         if 1e3 * np.linalg.norm(d.xpos[obj] - p0) > cfg.slip_mm:

@@ -62,6 +62,11 @@ class SuckerLayout:
     lip_ratio: float = 0.25       # protrusion beyond the face / cup diameter
     density: float = 1100.0       # cup material density, kg/m^3 (silicone)
     gap_ratio: float = 0.02       # adhesion acts up to this separation / diameter
+    # cup position on the inner face (contact_map.py: most arm-object force sits
+    # on the long edges of the face and towards its distal end)
+    x_frac: float = 0.5           # rows=2: 0 = rows touch at the centre line,
+                                  # 0.5 = rows at +-t/4 (old layout), 1 = at the face edges
+    z_frac: float = 0.5           # along the face: 0 = proximal end, 0.5 = centre, 1 = distal end
 
     def validate(self) -> None:
         if self.size_ratio <= 0:
@@ -76,6 +81,8 @@ class SuckerLayout:
             raise ValueError("model must be 'passive' or 'active'")
         if self.lip_ratio <= 0 or self.lip_ratio > 0.5:
             raise ValueError("lip_ratio must be in (0, 0.5]")
+        if not (0.0 <= self.x_frac <= 1.0 and 0.0 <= self.z_frac <= 1.0):
+            raise ValueError("x_frac and z_frac must be in [0, 1]")
         if self.gap_ratio < 0:
             raise ValueError("gap_ratio must be >= 0")
 
@@ -107,14 +114,21 @@ def plan_cups(info: RobotInfo, layout: SuckerLayout,
         s = info.scale ** -(link - 1)
         d = layout.size_ratio * info.base_width * s ** layout.size_exponent
         thick = info.thickness * s
-        rows = [0.0] if layout.rows == 1 else [-thick / 4.0, thick / 4.0]
-        if layout.rows == 2 and layout.stagger:
-            rows = [rows[idx_from_tip // layout.spacing % 2]]
-        max_d = min(face_len * s, thick if len(rows) == 1 and layout.rows == 1 else thick / 2.0)
+        max_d = min(face_len * s, thick if layout.rows == 1 else thick / 2.0)
         if d > max_d:
             skipped.append({"link": link, "diameter_mm": d, "max_mm": max_d})
             continue
-        z = 0.5 * (info.face_z0 + info.face_z1) * s
+        if layout.rows == 1:
+            rows = [0.0]
+        else:
+            # centre offset: x_frac 0 -> rows touch at the centre line,
+            # 0.5 -> +-t/4 (the original layout), 1 -> cup edge at the face edge
+            c = d / 2 + layout.x_frac * (thick / 2 - d)
+            rows = [-c, c]
+            if layout.stagger:
+                rows = [rows[idx_from_tip // layout.spacing % 2]]
+        # along the face: z_frac 0 -> touching the proximal end, 1 -> the distal end
+        z = info.face_z0 * s + d / 2 + layout.z_frac * (face_len * s - d)
         y = info.face_y * s
         area = math.pi * (d * 1e-3) ** 2 / 4.0
         f = force_fn(d) if force_fn else layout.pressure_kpa * 1e3 * area

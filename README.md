@@ -247,6 +247,43 @@ FEM-only calibration, with the FEM angle-factor shape stretched so that cups fai
 - Earlier, a 4× stronger F0 (synthetic) gave only +0.083. So neither cup strength nor tilt tolerance moves the result much.
 - **The bottleneck is contact:** flush cups touch the object in only about 0.3 cups per grasp on average. Most of the hold comes from link friction, and the cups rarely sit where the arm presses on the object.
 
+### Where the arm touches the object (`contact_map.py`, 2026-12-08)
+
+Arm without cups, 256 held-out scenarios, contact force share averaged per grasp (after release):
+
+| Where on the unit | Share |
+|---|---|
+| Inner face plane, object touching **one long edge only** (tilted across the thin unit) | 47 % |
+| Inner face plane, line contact across the face | 15 % |
+| Side faces, back half | 16 % |
+| Sloped faces at the joints | 12 % |
+| Back of the arm (−y) | 11 % |
+
+- Along each inner face, force concentrates towards the distal end (41 % in the last fifth).
+- MuJoCo reports a line contact across a flat face as its two end points (checked with a cylinder on a plate), so "edge" counts include real line contacts; the split above separates them by checking for a paired point on the other edge.
+
+### Cup placement and arm shape (`experiment_placement.py`, FEM-only calibration)
+
+Paired difference to no cups on the same 256 held-out scenarios:
+
+| Design | vs no cups | Grasps with a cup touching | Median force left on touching cups |
+|---|---|---|---|
+| centre, k 0.15 (flush ref) | +0.055 ± 0.036 | 38 | 0.49 |
+| centre, k 0.099 (same area as below) | +0.039 ± 0.033 | 31 | 0.60 |
+| centre, k 0.099, distal end of face | +0.039 ± 0.047 | 49 | 0.35 |
+| 2 rows at ±t/4, k 0.07 | +0.016 ± 0.043 | 41 | 0.66 |
+| 2 rows at the face edges, k 0.07 | −0.028 ± 0.043 | 43 | 0.62 |
+| 2 rows at the edges, distal | −0.030 ± 0.044 | 63 | 0.38 |
+| **arm 2× thicker** (thickness 0.4 × base width): centre k 0.15 | −0.035 ± 0.026 | – | – |
+| arm 2× thicker: 2 rows ±t/4 / edges, k 0.15 | −0.003 / −0.017 ± 0.033 | – | – |
+| **arm friction 0.3, objects 0.15–0.5**: centre k 0.15 | −0.004 ± 0.018 | – | – |
+
+- Moving cups to the edges or the distal end makes them touch more often (up to 63 of 256 grasps), but those contacts are tilted and keep little force. No placement gives a measurable gain.
+- The 2× thicker arm grasps much better by itself (success ≥ 1 N rises from 0.55 to about 0.75), but cups still add nothing.
+- **Modelling issue found:** MuJoCo uses the larger of the two friction coefficients, and the arm links had the default μ = 1.0, so the object friction range (0.5–1.0) never mattered. With a PLA-like arm (μ 0.3) grasps get much weaker (held 90/256, mean 1.09 N), and cups still add nothing (−0.004 ± 0.018). `TestConfig.arm_friction` now sets it; earlier results all used μ = 1.0.
+- **Why cups do not matter here:** the cups sitting where the arm presses (mid and distal units) are small (about 1.5–4.5 mm with k 0.15), so their realistic pull-off force is 0.02–0.2 N, against arm holds of about 1–3 N. The 4× stronger synthetic F0 gave only +0.08.
+- A layout optimisation over these variables would only search noise, so it was not run.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
