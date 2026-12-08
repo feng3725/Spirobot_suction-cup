@@ -1,0 +1,51 @@
+{
+  "a": 0.008999549811015983,
+  "n": 2.0000568951638464,
+  "angle_deg": [
+    0.0,
+    15.0,
+    30.0
+  ],
+  "angle_factor": [
+    1.0,
+    0.4783783783783784,
+    0.0
+  ],
+  "curv_x": [
+    0.0,
+    0.0008,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.549998,
+    0.600002,
+    0.8,
+    1.0,
+    1.199999,
+    1.6,
+    2.0
+  ],
+  "curv_factor": [
+    1.0,
+    1.0,
+    1.0,
+    0.9894476874719352,
+    0.9748821284238887,
+    0.9748821284238887,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.5792546026044005
+  ],
+  "source": "FEM-only shape: F0 FEM d^2 scaled to Iwasaki 2020 (10 mm = 0.9 N); angle factor from 3D FEM (0/15/30 deg, 15 deg uncertain ~2.3x); curvature factor from axisym sphere FEM",
+  "report": {
+    "warnings": [
+      "angle factor from 3 FEM points; 15 deg value depends on seal tolerance (0.885-1.998 N)",
+      "not measured"
+    ]
+  }
+}

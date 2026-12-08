@@ -1,0 +1,229 @@
+# SpiRob + suction cups: MuJoCo prototype
+
+These scripts add suction cups to the two-cable SpiRob model from
+[OpenSpiRobs](https://github.com/ZhanchiWang/Open-Spiral-Robots), run
+wrap-then-pull tests on primitives and real object meshes (EGAD, YCB), and
+optimise the cup layout. The upstream repository is not modified.
+
+Tested with Python 3.11, MuJoCo 4.1.0 and Optuna 5.1.0.
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install mujoco numpy scipy optuna cmaes torch greenlet trimesh coacd rtree
+cd spirob-suckers
+python build_robot.py --out build/robot                  # SpiRob model (STL + XML)
+python calibration.py fit my_cups.csv --out calibration.json   # your single-cup data
+python objects.py fetch                                  # EGAD + YCB meshes (~290 MB, ~18 min)
+python optimize.py --sampler gp --trials 48 --calibration calibration.json
+```
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `build_robot.py` | Builds the SpiRob model headlessly, without PySide6/VTK/CadQuery. It uses the same `ast` approach as `web/tests/fixtures/gen_fixtures.py`. |
+| `suckers.py` | Adds cups to `robot.xml` according to a `SuckerLayout`. |
+| `calibration.py` | Fits the single-cup model `F(d, angle, curvature)` from a CSV of measurements. |
+| `calibration/` | `TEMPLATE.csv` (empty, with the column headers), plus `SYNTHETIC_example.csv/.json` and the script that generated them. **The synthetic data is invented and is only for testing the pipeline.** |
+| `objects.py` | Downloads the EGAD evaluation set and a YCB subset, then normalises each mesh, makes a convex decomposition (CoACD) and estimates local surface curvature. |
+| `scene_objects.py` | Object specs (primitives or meshes): builds the MuJoCo body and looks up curvature. |
+| `scenarios.py` | Draws random scenarios (object, size, mass, pose, height, pull direction) from disjoint train and test object pools. |
+| `pulloff_test.py` | One wrap, release, settle and force-ramp run, with optional per-step cup derating. Also the three-way cylinder comparison (`--compare`). |
+| `check_adhesion.py` | Checks the single-cup contact model in MuJoCo. |
+| `experiment_flush.py` | Paired comparison of flush, protruding and adhesion-free cups on the held-out scenarios. |
+| `optimize.py` | Bayesian optimisation (Optuna `GPSampler`) or CMA-ES (`CmaEsSampler`), followed by held-out validation. |
+
+## Cup calibration (`calibration.py`)
+
+**CSV format.** One row per measurement; repeats are averaged. `calibration/TEMPLATE.csv` has the headers.
+
+| Column | Meaning |
+|---|---|
+| `diameter_mm` | Cup diameter (required). |
+| `pulloff_n` | Measured normal pull-off force (required). |
+| `angle_deg` | Tilt between the cup axis and the surface normal (default 0). |
+| `surface_radius_mm` | Radius of the test surface. Blank, 0 or `inf` means flat; positive means convex. |
+| `notes` | Free text. |
+
+**Model.** `F = F0(d) · g_angle(θ) · g_curv(d/R)`, with each factor fitted from its own sweep:
+- `F0(d) = a · d^n`, fitted on flat, aligned rows (θ ≤ 2°). With a single diameter, n = 2 (force proportional to area) is assumed and a warning is printed.
+- `g_angle` and `g_curv` are piecewise-linear tables: the measured ratio to `F0`, starting at 1 and made non-increasing. Outside the measured range they hold the last value.
+- If the CSV contains rows that are both tilted and curved, the fit report gives the median error of the multiplicative assumption on those rows.
+
+**Measurements needed.** Use the same cup material, test-surface material and preload as on the robot.
+1. Diameter sweep: flat surface, aligned, at least 3 diameters covering the range the layout uses (about 1.5–16 mm on this arm), at least 3 repeats each.
+2. Angle sweep at one diameter: 0°, 10°, 20°, … until the cup no longer holds.
+3. Curvature sweep at one diameter: aligned on cylinders or spheres of several radii, up to d/R ≈ 0.8 or until the cup fails.
+4. A few combined tilted-and-curved rows, to check the multiplicative assumption.
+
+**Use in simulation.**
+- Each cup starts with `geom_adhesion = F0(d)`.
+- Every 10 steps (2 ms), each cup touching the object is derated. The angle is measured between the cup body's +y axis and the contact normal. The curvature comes from the object's local radius at the contact point: the radius for cylinders and spheres, flat for box faces, and a sphere fit for meshes.
+- Without `--calibration`, the old uncalibrated value of 30 kPa × area is used, with no derating.
+
+Fitting the synthetic file recovers its invented ground truth: a = 0.033 and n = 2.05, against a true 0.03 and 2.1.
+
+### Calibration sources (status 2026-12-07)
+
+| Source | What it gives | Files |
+|---|---|---|
+| Literature | One usable passive cup in air: Iwasaki et al. 2020, 10 mm Ecoflex 00-30, 0.9 N. No usable tilt or curvature data was found. | `calibration/literature/` |
+| FEM (axisymmetric, flat, aligned) | Shape of F0(d), which is exactly ∝ d² by construction; sensitivity to friction, modulus and wall shape. | `fem/` (see `fem/README.md`) |
+| FEM + literature | F0 = 0.009 · d² N (FEM d² shape, scaled so 10 mm = 0.9 N). That is about 4× weaker than the synthetic F0 used in the optimisation runs above. | `calibration/fem_lit/fem_lit_noderate.json` (no derating), `fem_lit_synthetic_derate.json` (real-ish F0, **synthetic** angle/curvature factors) |
+| Experiment | Tilt factor g_angle, then the curvature factor. | plan: `calibration/EXPERIMENT_tilt.md`, wedges: `calibration/make_tilt_wedges.py` |
+
+| FEM sphere (axisymmetric) | Curvature factor: about 1.0 up to d/R ≈ 0.5, then a step to about 0.58 (solver-branch dependent position). | `fem/fem_sphere_curvature_sweep.csv`, `fem/results/sphere/` |
+| FEM 3D tilt (d = 8 mm) | Angle factor: 1.0 at 0°, 0.48 at 15° (uncertain about 2.3×, depends on whether µm rim gaps leak), 0 at 30° (no seal at the baseline preload). | `fem/suction_cup_3d.py`, `fem/fem_tilt3d_sweep.csv` |
+| FEM-only model | F0 from FEM + literature, angle and curvature factors from FEM. | `calibration/fem_lit/fem_full.json` |
+
+### Flush vs protruding, rerun with the new calibrations (256 held-out scenarios)
+
+| Calibration | flush − no cups | protruding − no cups | flush − protruding |
+|---|---|---|---|
+| synthetic (old, F0 about 4× too strong) | +0.083 ± 0.040 | −0.018 ± 0.048 | +0.102 ± 0.054 |
+| FEM + literature F0, no derating | +0.081 ± 0.043 | −0.016 ± 0.048 | +0.097 ± 0.051 |
+| FEM + literature F0, synthetic derating | +0.046 ± 0.040 | −0.035 ± 0.050 | +0.081 ± 0.048 |
+| FEM-only model (`fem_full.json`) | +0.055 ± 0.036 | −0.090 ± 0.050 | +0.145 ± 0.049 |
+
+- "Flush beats protruding" holds under every calibration (about 2–3 SE).
+- "Flush beats no cups" is +0.05 to +0.08, about 1.2–2 SE. With the weaker, realistic F0 it is no longer clearly significant.
+- With the FEM angle factor, protruding cups are worse than no cups (−0.090 ± 0.050): their contacts are tilted, keep almost no suction, and only change the wrap.
+
+All optimisation results above used the fully synthetic calibration. They need rerunning once measured tilt data exists.
+
+## Objects and random scenarios
+
+**Objects.**
+- 49 EGAD evaluation objects ([EGAD](https://dougsm.github.io/egad/), 7 shape-complexity × 7 grasp-difficulty levels; code licensed BSD-3, check the dataset page for the data licence).
+- 17 YCB objects ([YCB](http://ycb-benchmarks.s3-website-us-east-1.amazonaws.com/), Google 16k scans, CC BY 4.0).
+- Objects are split by a fixed name hash into a train pool (41 objects) and a test pool (24). YCB objects larger than 125 mm are left out, which drops the banana.
+
+**Each scenario draws:**
+- An object: 20 % primitives (cylinder, sphere, box), 80 % meshes.
+- A size: EGAD and primitives get a largest extent of 45–90 mm; YCB objects get their real size × 0.85–1.15.
+- A density of 300–900 kg/m³, with mass clipped to 10–300 g.
+- Friction 0.5–1.0, a uniformly random orientation, a height of 270–360 mm and an x offset of ±10 mm.
+- A pull direction: ±x (40 %), away from the arm (30 %) or a random unit vector (30 %).
+
+**Placement.** The object starts 2 mm clear of the straight arm's inner face, taking its rotated shape into account. Before this change, the cylinder centre was placed 1.1 mm closer to the arm. That 1.1 mm alone changes the reference cylinder result from 1.11 N to 0.38 N, which shows how sensitive single runs are.
+
+## Layout optimisation (`optimize.py`)
+
+**Search space.** `size_ratio` 0.03–0.25, `size_exponent` 0–1.5, `spacing` 1–4, `coverage` 0.2–1.0, `row_mode` (0 = one row, 1 = two staggered rows, 2 = two full rows), `lip_ratio` 0.02–0.5 (cup protrusion / diameter, log scale). Trial 0 is the reference layout (lip 0.25), trial 1 the same layout with flush cups (lip 0.02); both are always validated.
+
+**Constraint.** Total cup area must lie between `--min-area-fraction` (default 50 %) of the budget and the budget, which is the reference layout's area (k = 0.15, p = 1, every unit): 725 mm².
+
+**Choosing the winner.** After the trials, the top `--reeval-top` (6) layouts and both references are re-evaluated on `--reeval-draws` (2) fresh draws; validation takes the best by the mean over all evaluations. GP receives it through `Trial.set_constraint`; CMA-ES receives a penalty.
+
+**Random mode (default).**
+- Every ask/tell batch draws 192 fresh scenarios from the train pool. The arm without cups runs on the same draw inside the batch, and the objective is the layout's value minus the no-cup value. This cancels batch-to-batch difficulty (the no-cup value varied from −0.30 to −0.03 between draws).
+- `--fixed-scenarios` restores one shared draw for all trials (the earlier setup, which overfitted).
+- Validation uses 256 scenarios from the test pool, so the objects are ones the optimiser never saw.
+- Tendon force is 30 N. At 15 N, only 5 of 24 random objects were held at all after release; at 30 N, 15 of 24 were.
+- The force ramp is 5 N/s, capped at 10 N.
+
+**Objective (`--objective`).**
+- `log` (default): the mean of log(F + 0.1 N). Pull-off forces on random objects range from 0.03 to 10 N, and a plain mean is dominated by the few strongest grasps. In a 48-scenario pilot, `log` and `success` separated layouts by about the same number of standard errors, but `log` is continuous.
+- `mean` and `success` (share of runs with F ≥ `--success-n`) are also available.
+
+**Validation report.** For each layout it gives the held-out objective ± SE and the **paired** difference to the reference layout on the same scenarios, which cancels the scenario-to-scenario spread. It also gives the mean force, success rate, force by pull direction and the mean number of cups touching.
+
+**Running long studies.** Long runs should be split into chunks, because background processes do not survive in this sandbox:
+
+```bash
+python optimize.py --trials 16 --no-validate --calibration calibration.json   # 2 batches, ~15-20 min on 8 cores
+python optimize.py --trials 32 --no-validate --calibration calibration.json   # resumes
+python optimize.py --trials 32 --calibration calibration.json                 # validation only, ~8 min
+```
+
+`--scenarios cylinders` reproduces the earlier fixed-cylinder setup.
+
+### Results: GP, 32 trials, fresh 192 scenarios per batch, SYNTHETIC calibration (2026-12-07)
+
+Cup forces come from invented data, so these numbers test the method, not real cups.
+
+Held-out validation, 256 scenarios on unseen objects (log objective, paired difference to the reference layout):
+
+| Layout | Train (vs no cups) | Held-out obj ± SE | Paired vs reference | Cups touching |
+|---|---|---|---|---|
+| reference (k 0.15, p 1.0, every unit) | −0.026 | 0.010 ± 0.091 | 0 | 1.3 |
+| no cups | 0 | 0.029 ± 0.091 | +0.018 ± 0.048 | 0 |
+| GP #27 (k 0.03, 20 % coverage, 0 mm² of cups) | +0.067 | 0.018 ± 0.092 | +0.008 ± 0.047 | 0.0 |
+| GP #5 (k 0.245, every 2nd unit) | +0.050 | 0.022 ± 0.090 | +0.011 ± 0.054 | 0.4 |
+| GP #4 (k 0.05, every 4th unit, 2 rows) | +0.029 | 0.039 ± 0.092 | +0.028 ± 0.046 | 0.1 |
+
+What these results show:
+- **The overfitting is gone.** Training and held-out values now agree within about one SE, and the paired SE is 0.05, roughly half the earlier 0.06–0.13.
+- **No layout differs measurably from no cups.** All differences are within ±0.03, below one SE. The earlier "reference beats no cups by 0.095" was noise.
+- **The optimiser drifted towards near-empty layouts.** #27 has 0 mm² of cup area and scored +0.067 in training. That value is pure noise and sets the noise floor of a single 192-scenario trial at about ±0.07.
+- **Two cup effects cancel.** Split by whether any reference cup touched the object after release, the paired difference reference − no cups is +0.18 ± 0.06 where cups touched (127 of 256 scenarios) and −0.22 ± 0.07 where none touched. The split uses an outcome of the reference run, so it is indicative only. The likely mechanism is that the protruding cup contact spheres change how the arm wraps, which costs hold when no cup ends up sealing.
+- **Derating removes most cup force.** Where cups touch, the median remaining force factor is 0.27, and 46 % of contacts keep less than 20 %, mostly from tilt.
+
+The layout statistics are no longer the bottleneck. Cups help only in the half of grasps where they touch, and they cost hold in the rest.
+
+### Flush vs protruding cups (`experiment_flush.py`, SYNTHETIC calibration)
+
+The same 256 held-out scenarios, run with four versions of the arm: no cups; the reference layout with cups protruding 0.25 d (as before); the same geometry with adhesion 0 (geometry only); and the reference layout with cups nearly flush (0.02 d).
+
+| Comparison (log objective, paired) | Difference ± SE |
+|---|---|
+| protruding − no cups | −0.018 ± 0.048 |
+| protruding, adhesion 0 − no cups (geometry only) | −0.024 ± 0.047 |
+| protruding − protruding, adhesion 0 (adhesion only) | +0.006 ± 0.044 |
+| **flush − no cups** | **+0.083 ± 0.040** |
+| flush − protruding | +0.102 ± 0.054 |
+
+- The geometry of the protrusion alone costs little and is not significant, so the earlier guess (the cups change how the arm wraps) is not supported.
+- Protruding cups add essentially nothing through adhesion. Their contacts are tilted: the median remaining force factor is 0.27.
+- Flush cups touch less often (44 of 256 scenarios, against 127), but stay better aligned (median factor 0.46) and give the first cup gain above about 2 SE: success rate (≥ 1 N) 0.59 against 0.55, mean force 2.68 N against 2.52 N.
+- The earlier split by "cup touched or not" was biased, because it was selected on the protruding run's own outcome. Use the overall paired differences above.
+- `lip_ratio` is now a design variable in `optimize.py` (see below).
+
+### Results: GP with `lip_ratio`, 32 trials, SYNTHETIC calibration (2026-12-07)
+
+Held-out validation on the same 256 scenarios, paired against the reference layout:
+
+| Layout | Train (vs no cups) | Held-out obj ± SE | Paired vs reference | ≥ 1 N |
+|---|---|---|---|---|
+| **flush ref (k 0.15, p 1, every unit, lip 0.02)** | +0.029 | **0.112 ± 0.091** | **+0.102 ± 0.054** | 0.59 |
+| no cups | 0 | 0.029 ± 0.091 | +0.018 ± 0.048 | 0.55 |
+| reference (lip 0.25) | −0.026 | 0.010 ± 0.091 | 0 | 0.52 |
+| GP #6 (k 0.056, staggered rows, lip 0.076) | +0.061 | −0.004 ± 0.092 | −0.015 ± 0.051 | 0.54 |
+| GP #25 (k 0.03, 2 rows, lip 0.02) | +0.081 | −0.011 ± 0.092 | −0.022 ± 0.055 | 0.54 |
+| GP #30 (k 0.03, staggered rows, lip 0.02) | +0.051 | −0.030 ± 0.092 | −0.041 ± 0.054 | 0.53 |
+
+- **The optimiser learned to keep cups flush.** Most of its best trials have lip ≈ 0.02.
+- **It did not find the best layout, the hand-made flush reference did.** The flush reference scored only +0.029 in its single training evaluation, while noise-favoured trials reached +0.08. With one noisy evaluation per trial (noise about ±0.07) and the "best observed value" rule, the final pick is mostly chosen by noise.
+- **The GP drifted to tiny cups** (k 0.03, 18–88 mm² of 725 mm²). Such layouts behave like no cups, and there are many of them, so one of them always gets a lucky score.
+- Possible fixes: choose the winner by the GP posterior mean or by re-evaluating the top candidates on fresh draws, and set a minimum cup area so the search compares ways of distributing the cups, not whether to have them.
+
+### Results: minimum area 50 % + re-evaluation of the top 6, SYNTHETIC calibration (2026-12-07)
+
+52 trials (24 simulated, 24 rejected by the area limits, 4 lost to an interrupted run), then the top 6 plus both references re-evaluated on 2 fresh 192-scenario draws, then the best 3 by mean over 3 evaluations validated on the same 256 held-out scenarios. About 1.5 h on 8 cores, run in chunks of one batch or one draw (≤ 11 min each).
+
+| Layout | Selection score (mean of 3) | Held-out obj ± SE | Paired vs reference |
+|---|---|---|---|
+| flush ref (k 0.15, p 1, lip 0.02) | +0.002 | 0.112 ± 0.091 | +0.102 ± 0.054 |
+| GP #49 (k 0.115, p 0, lip 0.5) | +0.056 | 0.097 ± 0.093 | +0.087 ± 0.049 |
+| GP #18 (k 0.097, p 0, lip 0.5) | +0.058 | 0.072 ± 0.093 | +0.061 ± 0.055 |
+| GP #40 (k 0.113, p 0.37, lip 0.2) | +0.061 | 0.042 ± 0.092 | +0.031 ± 0.054 |
+| no cups | 0 | 0.029 ± 0.091 | +0.018 ± 0.048 |
+| reference (lip 0.25) | −0.004 | 0.010 ± 0.091 | 0 |
+
+- **The minimum area worked.** Winners use 418–529 mm² of cups instead of 18–88 mm², and all three beat the reference on unseen objects.
+- **The selection still cannot rank the top layouts.** The flush reference ranked last by selection score (single draws −0.055 to +0.032) but is best held-out. Three 192-scenario evaluations give an SE of about 0.03, while the top layouts differ by about 0.03–0.06. The train and test object pools may also favour different layouts.
+- **Two different designs reach a similar gain over no cups (about +0.07 to +0.08):** self-similar flush cups, and uniform cups (p = 0, d ≈ 8–9 mm) that protrude half a diameter. Under the synthetic calibration they cannot be separated.
+- With invented cup forces, further optimisation has little value. Real single-cup data is now the main open item.
+
+## Modelling decisions and what was verified
+
+- **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
+- **Contact stiffness.** With MuJoCo's default `solref` (0.02 s), the arm tunnels through objects, penetrating up to 28 mm. The tests use a 0.2 ms timestep, a 1 ms contact time constant and 5 noslip iterations.
+- **Adhesion (`check_adhesion.py`).**
+  - The normal pull-off is 2.08 N for F = 2 N.
+  - With a 0.5 N preload, the shear limit is 2.55 N against μ(P+F) = 2.5 N.
+  - A contact with zero penetration becomes frictionless (`dim = 1`), so cups that are not pressed add no shear resistance.
+  - A `gap` of 2 % of the cup diameter keeps the contact alive while the object separates.
+  - Changing `geom_adhesion` at runtime takes effect immediately: setting it from 2 N to 0.5 N gave a 0.595 N pull-off.
+- **Meshes.** Meshes use a CoACD convex decomposition with up to 12 parts. Mass is split across the parts by convex-hull volume.
+- **Not modelled.** Cup compliance and leakage over time are not modelled, and the factors in the multiplicative calibration model do not interact.

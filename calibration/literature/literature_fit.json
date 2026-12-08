@@ -1,0 +1,42 @@
+{
+  "a": 0.006660732431061088,
+  "n": 2.292427786646783,
+  "angle_deg": [
+    0.0
+  ],
+  "angle_factor": [
+    1.0
+  ],
+  "curv_x": [
+    0.0
+  ],
+  "curv_factor": [
+    1.0
+  ],
+  "source": "calibration/literature/literature_data.csv",
+  "report": {
+    "rows": 10,
+    "aligned_flat_rows": 10,
+    "diameters_mm": [
+      8.0,
+      10.0,
+      14.0,
+      15.0,
+      20.0,
+      25.0,
+      26.0,
+      35.0,
+      45.0
+    ],
+    "power_law_r2_log": 0.7423572252299002,
+    "angle_raw_ratio": {
+      "0.0": 1.2834014932627023
+    },
+    "curvature_raw_ratio": {},
+    "combined_angle_curvature_check": null,
+    "warnings": [
+      "no curved-surface rows: no curvature derating",
+      "no tilted rows: no angle derating"
+    ]
+  }
+}

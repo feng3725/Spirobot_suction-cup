@@ -1,0 +1,4 @@
+diameter_mm,angle_deg,surface_radius_mm,pulloff_n,notes
+8,0,,1.8498,"FEM custom 3D half-model 27-node hex 16x6x8 (21255 dof), tilted rigid plane, pull along cup axis, mu=0.2MPa nu=0.45 t/d=0.1 cone=30deg mu_f=0.5 Vd=0.01Vcav, seal tol 0.41um, no leakage; end=seal_lost"
+8,15,,0.8854,"FEM custom 3D half-model 27-node hex 16x6x8 (21255 dof), tilted rigid plane, pull along cup axis, mu=0.2MPa nu=0.45 t/d=0.1 cone=30deg mu_f=0.5 Vd=0.01Vcav, seal tol 0.41um, no leakage; end=seal_lost"
+8,30,,0.0000,"FEM custom 3D half-model 27-node hex 16x6x8 (21255 dof), tilted rigid plane, pull along cup axis, mu=0.2MPa nu=0.45 t/d=0.1 cone=30deg mu_f=0.5 Vd=0.01Vcav, seal tol 0.41um, no leakage; rim contact ring not closed at preload 1.05 N -> cannot seal, pull-off 0"

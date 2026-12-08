@@ -1,0 +1,7 @@
+diameter_mm,angle_deg,surface_radius_mm,pulloff_n,notes
+2,0,,0.1113,"FEM custom axisymmetric P2 (JAX+SciPy), mu=0.2MPa, nu=0.45, t/d=0.1, cone=30.0deg, mu_f=0.5, preload=0.0655N, Vd=0.01Vcav, no leakage, end=seal_lost"
+4,0,,0.4454,"FEM custom axisymmetric P2 (JAX+SciPy), mu=0.2MPa, nu=0.45, t/d=0.1, cone=30.0deg, mu_f=0.5, preload=0.262N, Vd=0.01Vcav, no leakage, end=seal_lost"
+6,0,,1.0021,"FEM custom axisymmetric P2 (JAX+SciPy), mu=0.2MPa, nu=0.45, t/d=0.1, cone=30.0deg, mu_f=0.5, preload=0.589N, Vd=0.01Vcav, no leakage, end=seal_lost"
+8,0,,1.7816,"FEM custom axisymmetric P2 (JAX+SciPy), mu=0.2MPa, nu=0.45, t/d=0.1, cone=30.0deg, mu_f=0.5, preload=1.05N, Vd=0.01Vcav, no leakage, end=seal_lost"
+12,0,,4.0085,"FEM custom axisymmetric P2 (JAX+SciPy), mu=0.2MPa, nu=0.45, t/d=0.1, cone=30.0deg, mu_f=0.5, preload=2.36N, Vd=0.01Vcav, no leakage, end=seal_lost"
+16,0,,7.1263,"FEM custom axisymmetric P2 (JAX+SciPy), mu=0.2MPa, nu=0.45, t/d=0.1, cone=30.0deg, mu_f=0.5, preload=4.19N, Vd=0.01Vcav, no leakage, end=seal_lost"

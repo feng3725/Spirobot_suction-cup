@@ -1,0 +1,306 @@
+"""Build a two-cable SpiRob MuJoCo model headlessly from OpenSpiRobs.
+
+The desktop DesignTool needs PySide6, VTK and CadQuery to export a model.
+This script follows the same approach as
+Open-Spiral-Robots/web/tests/fixtures/gen_fixtures.py: it pulls the pure
+geometry code out of DesignTool.py with `ast`, runs it on a stub object, and
+then calls the unchanged xml_generator.generate_mujoco_xml.
+
+Differences from DesignTool.export_xml (documented, intentional):
+- The link STL is a plain extrusion of the base-unit polygon (primary +
+  mirror). The optional cone1/cone2 manufacturing cuts are not applied.
+- Only the planar two-cable variant (hinge joints) is supported.
+
+Usage:
+    python build_robot.py --out build/robot
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import math
+import struct
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import List, Tuple
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent / "Open-Spiral-Robots"
+TOOL = REPO / "design-tool"
+
+
+@dataclass
+class SpiRobDesign:
+    """Spin-box values of the DesignTool GUI (same names and units)."""
+
+    a: float = 4.95            # spiral parameter a
+    b: float = 0.1764          # spiral parameter b
+    dtheta_deg: float = 30.0   # discretisation angle = joint limit
+    theta_max_pi: float = 6.0  # spiral extent, in units of pi
+    p: float = 0.5             # central-axis position ratio
+    elastic_percent: float = 5.0
+    tip_hole_pos: float = 50.0   # % of half tip width
+    base_hole_pos: float = 90.0  # % of half base width
+    thickness_ratio: float = 0.2  # extrusion depth / base width (GUI min 0.2)
+    joint_stiffness: float = 5.0
+    joint_damping: float = 0.2
+    gravity: float = 0.0
+    tendon_gear: float = 50.0    # N of tendon force at ctrl = 1
+
+
+@dataclass
+class RobotInfo:
+    """Geometry facts the sucker post-processor needs (all in mm)."""
+
+    num_units: int
+    robot_length: float
+    base_width: float
+    tip_width: float
+    unit_height: float
+    thickness: float
+    scale: float  # gamma: each unit is 1/gamma the size of its parent
+    # Base-unit outer (+y) face, in link-local coordinates (mm)
+    face_y: float
+    face_z0: float
+    face_z1: float
+    site_points: Tuple[float, float, float, float]
+    design: dict = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------- geometry
+_FUNCS = {
+    "_polar_to_cart", "_cart_to_polar", "_reflect_point_across_line",
+    "_line_segment_intersection", "_build_unfold_polygons", "_build_polar_units",
+}
+_METHODS = {"update_2d"}
+
+
+def _load_designtool_geometry() -> dict:
+    src = (TOOL / "DesignTool.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    body = []
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in _FUNCS:
+            body.append(node)
+        if isinstance(node, ast.ClassDef) and node.name == "MainWindow":
+            body.extend(
+                item for item in node.body
+                if isinstance(item, ast.FunctionDef) and item.name in _METHODS
+            )
+    found = {n.name for n in body}
+    missing = (_FUNCS | _METHODS) - found
+    if missing:
+        raise RuntimeError(f"DesignTool.py no longer defines: {sorted(missing)}")
+    ns = {"math": math, "List": List, "Tuple": Tuple, "Point2D": Tuple[float, float]}
+    exec(compile(ast.Module(body=body, type_ignores=[]), "DesignTool.py", "exec"), ns)
+    return ns
+
+
+class _Box:
+    def __init__(self, v):
+        self.v = v
+
+    def value(self):
+        return self.v
+
+    def isChecked(self):
+        return bool(self.v)
+
+    def __getattr__(self, _name):
+        return lambda *a, **k: None
+
+
+class _Dummy:
+    def __getattr__(self, _name):
+        return self
+
+    def __call__(self, *a, **k):
+        return self
+
+
+class _Params:
+    pass
+
+
+def _make_stub(ns: dict, design: SpiRobDesign):
+    spins = dict(
+        a_spin=design.a, b_spin=design.b, dtheta_spin=design.dtheta_deg,
+        theta_max_spin=design.theta_max_pi, p_spin=design.p,
+        elastic_spin=design.elastic_percent, elastic_check=True,
+        tip_hole_pos_spin=design.tip_hole_pos, tip_hole_size_spin=1.4,
+        base_hole_pos_spin=design.base_hole_pos, base_hole_size_spin=3.0,
+        cable3_cut_check=False, cable3_cut_pos_spin=0.0, cable3_cut_size_spin=14.0,
+        cable_count_spin=3, teardrop_check=False,
+        sim_stiffness_spin=design.joint_stiffness, sim_damping_spin=design.joint_damping,
+        sim_gravity_spin=design.gravity, bend_dir_spin=0.0, extrusion_spin=5.0,
+    )
+
+    class Stub:
+        def __init__(self):
+            self.params = _Params()
+            self._joint_spins = []
+            for k, v in spins.items():
+                setattr(self, k, _Box(v))
+            self.filler_auto_check = None
+
+        def __getattr__(self, _name):
+            return _Dummy()
+
+    Stub.update_2d = ns["update_2d"]
+    return Stub()
+
+
+def _site_points(stub, line_intersection) -> Tuple[float, float, float, float]:
+    """Same computation as DesignTool.export_xml (two-cable branch)."""
+    last = stub._polys_primary[-1]
+    p0 = (0.0, stub.params.tip_hole_pos * stub._tip_size * 0.5)
+    p1 = (stub._robot_length, stub.params.base_hole_pos * stub._base_size * 0.5)
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    n = math.hypot(dx, dy)
+    dx, dy = dx / n, dy / n
+    L = 1e6
+    a = (p0[0] - dx * L, p0[1] - dy * L)
+    b = (p0[0] + dx * L, p0[1] + dy * L)
+    left = line_intersection(a, b, last[3], last[0])
+    right = line_intersection(a, b, last[2], last[1])
+    if not (left and right):
+        raise RuntimeError("cable line does not cross the base unit; check hole positions")
+    return (left[0], left[1], right[0], right[1])
+
+
+# ---------------------------------------------------------------- STL
+def _write_prism_stl(path: Path, poly_yz: List[Tuple[float, float]], thickness: float) -> None:
+    """Binary STL of a convex polygon in the y-z plane extruded along x."""
+    h = thickness / 2.0
+    # make counter-clockwise in (y, z)
+    area = sum(y0 * z1 - y1 * z0 for (y0, z0), (y1, z1) in zip(poly_yz, poly_yz[1:] + poly_yz[:1]))
+    if area < 0:
+        poly_yz = poly_yz[::-1]
+    tris = []
+    top = [(h, y, z) for y, z in poly_yz]
+    bot = [(-h, y, z) for y, z in poly_yz]
+    for i in range(1, len(poly_yz) - 1):
+        tris.append(((1, 0, 0), top[0], top[i], top[i + 1]))
+        tris.append(((-1, 0, 0), bot[0], bot[i + 1], bot[i]))
+    n = len(poly_yz)
+    for i in range(n):
+        j = (i + 1) % n
+        (y0, z0), (y1, z1) = poly_yz[i], poly_yz[j]
+        ny, nz = (z1 - z0), -(y1 - y0)
+        ln = math.hypot(ny, nz) or 1.0
+        nrm = (0.0, ny / ln, nz / ln)
+        tris.append((nrm, bot[i], bot[j], top[j]))
+        tris.append((nrm, bot[i], top[j], top[i]))
+    with open(path, "wb") as f:
+        f.write(b"spirob base unit".ljust(80, b"\0"))
+        f.write(struct.pack("<I", len(tris)))
+        for nrm, *verts in tris:
+            f.write(struct.pack("<3f", *nrm))
+            for v in verts:
+                f.write(struct.pack("<3f", *v))
+            f.write(b"\0\0")
+
+
+# ---------------------------------------------------------------- main API
+def build(out_dir: str | Path, design: SpiRobDesign | None = None) -> Tuple[Path, RobotInfo]:
+    """Write baselink.stl, robot.xml and robot_info.json into out_dir."""
+    design = design or SpiRobDesign()
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ns = _load_designtool_geometry()
+    stub = _make_stub(ns, design)
+    stub.update_2d()
+    if not stub._polys_primary:
+        raise RuntimeError("design produced no units")
+
+    L = float(stub._robot_length)
+    base_w = float(stub._base_size)
+    thickness = design.thickness_ratio * base_w
+
+    # Base unit (largest, at x = L in the sketch). DesignTool translates by -L
+    # and rotates 90 deg about y, so link-local (x, y, z) = (extrude, y, L - x).
+    prim = stub._polys_primary[-1]
+    mirr = [(x, -y) for x, y in prim]
+    # convex hexagon: primary outer edge, axis points, mirrored outer edge
+    pts = {(round(L - x, 9), round(y, 9)) for x, y in prim + mirr}
+    cx = sum(p[0] for p in pts) / len(pts)
+    cy = sum(p[1] for p in pts) / len(pts)
+    hexagon = sorted(pts, key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
+    poly_yz = [(y, z) for z, y in hexagon]
+    stl_path = out_dir / "baselink.stl"
+    _write_prism_stl(stl_path, poly_yz, thickness)
+
+    # unit height = axis edge length of the base unit (same as export_xml)
+    axis_pts = [p for p in prim if abs(p[1]) < 1e-6]
+    unit_height = abs(axis_pts[1][0] - axis_pts[0][0])
+    outer = [p for p in prim if abs(p[1]) > 1e-6]
+    face_y = max(p[1] for p in outer)
+    face_z = sorted(L - p[0] for p in outer)
+
+    site_points = _site_points(stub, ns["_line_segment_intersection"])
+    gamma = math.exp(design.b * math.radians(design.dtheta_deg))
+    num_units = len(stub._polys_primary)
+
+    sys.path.insert(0, str(TOOL))
+    from xml_generator import generate_mujoco_xml  # noqa: E402
+
+    xml_path = out_dir / "robot.xml"
+    generate_mujoco_xml(
+        xml_path,
+        stl_name=stl_path.name,
+        unit_height=unit_height,
+        scale=gamma,
+        num_units=num_units,
+        joint_type="hinge",
+        joint_limit_deg=design.dtheta_deg,
+        robot_length=L,
+        site_points=site_points,
+        cable_mode=2,
+        joint_stiffness=design.joint_stiffness,
+        joint_damping=design.joint_damping,
+        gravity=design.gravity,
+        joint_angles=None,
+        # In MuJoCo a positive tendon-actuator force lengthens the tendon
+        # (pushes). A cable can only pull, so use a negative gear: ctrl in
+        # [0, 1] then means "pull with up to tendon_gear newtons", and ctrl=1
+        # on tendon1 curls the arm towards +y.
+        tendon_configs=[
+            {"gear": -design.tendon_gear, "ctrl_lo": 0.0, "ctrl_hi": 1.0},
+            {"gear": -design.tendon_gear, "ctrl_lo": 0.0, "ctrl_hi": 1.0},
+        ],
+    )
+
+    info = RobotInfo(
+        num_units=num_units, robot_length=L, base_width=base_w,
+        tip_width=float(stub._tip_size), unit_height=unit_height,
+        thickness=thickness, scale=gamma, face_y=face_y,
+        face_z0=face_z[0], face_z1=face_z[-1], site_points=site_points,
+        design=asdict(design),
+    )
+    (out_dir / "robot_info.json").write_text(json.dumps(asdict(info), indent=2), encoding="utf-8")
+    return xml_path, info
+
+
+def load_info(path: str | Path) -> RobotInfo:
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    d["site_points"] = tuple(d["site_points"])
+    return RobotInfo(**d)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", default="build/robot")
+    for name, f in SpiRobDesign.__dataclass_fields__.items():
+        ap.add_argument(f"--{name.replace('_', '-')}", type=float, default=f.default)
+    args = ap.parse_args()
+    design = SpiRobDesign(**{k: getattr(args, k) for k in SpiRobDesign.__dataclass_fields__})
+    xml_path, info = build(args.out, design)
+    print(f"wrote {xml_path}")
+    print(json.dumps({k: v for k, v in asdict(info).items() if k != "design"}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

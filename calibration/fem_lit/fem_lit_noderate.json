@@ -1,0 +1,39 @@
+{
+  "a": 0.008999549811015983,
+  "n": 2.0000568951638464,
+  "angle_deg": [
+    0.0
+  ],
+  "angle_factor": [
+    1.0
+  ],
+  "curv_x": [
+    0.0
+  ],
+  "curv_factor": [
+    1.0
+  ],
+  "source": "FEM shape (d^2) scaled to Iwasaki 2020 0.9 N at 10 mm; NO angle/curvature derating",
+  "report": {
+    "rows": 6,
+    "aligned_flat_rows": 6,
+    "diameters_mm": [
+      2.0,
+      4.0,
+      6.0,
+      8.0,
+      12.0,
+      16.0
+    ],
+    "power_law_r2_log": 0.9999999986573979,
+    "angle_raw_ratio": {
+      "0.0": 1.0000000012808041
+    },
+    "curvature_raw_ratio": {},
+    "combined_angle_curvature_check": null,
+    "warnings": [
+      "no curved-surface rows: no curvature derating",
+      "no tilted rows: no angle derating"
+    ]
+  }
+}

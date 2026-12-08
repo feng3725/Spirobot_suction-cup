@@ -1,0 +1,2 @@
+diameter_mm,angle_deg,surface_radius_mm,pulloff_n,notes
+10,0,,0.9,"Iwasaki et al. 2020 IEEE RA-L 5(2) https://eprints.whiterose.ac.uk/id/eprint/155481/; Ecoflex 00-30 molded 'Flipped edge' cup; diameter 10 mm read from Fig. 2a schematic (5 mm radius dimension); smooth 1 mm acrylic plate; AIR (dry); force-gauge preload 0.25-1.75 N, value = saturated max adhesion force stated in text (Sec. III-A, Fig. 6c); pull 30 mm/min; passive"

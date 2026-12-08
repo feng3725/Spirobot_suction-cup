@@ -1,0 +1,39 @@
+{
+  "a": 0.027825858781287755,
+  "n": 2.000175910124475,
+  "angle_deg": [
+    0.0
+  ],
+  "angle_factor": [
+    1.0
+  ],
+  "curv_x": [
+    0.0
+  ],
+  "curv_factor": [
+    1.0
+  ],
+  "source": "fem/fem_flat_diameter_sweep.csv",
+  "report": {
+    "rows": 6,
+    "aligned_flat_rows": 6,
+    "diameters_mm": [
+      2.0,
+      4.0,
+      6.0,
+      8.0,
+      12.0,
+      16.0
+    ],
+    "power_law_r2_log": 0.9999999940399152,
+    "angle_raw_ratio": {
+      "0.0": 1.0000000056863505
+    },
+    "curvature_raw_ratio": {},
+    "combined_angle_curvature_check": null,
+    "warnings": [
+      "no curved-surface rows: no curvature derating",
+      "no tilted rows: no angle derating"
+    ]
+  }
+}
