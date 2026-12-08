@@ -232,6 +232,21 @@ Held-out validation on the same 256 scenarios, paired against the reference layo
 - **Why:** with realistic F0 (0.009·d² N) and the FEM tilt factor (0 at 30°), cups that touch keep little force, so total cup benefit is small compared with the selection noise (about ±0.03 after re-evaluation). The search cannot separate layouts whose true differences are smaller than that.
 - **What would change it:** measured tilt data (if real cups tolerate more tilt than the FEM, cups matter more), a stronger cup design, or restricting the search to self-similar layouts (p ≥ 0.8) so cups actually reach the distal, wrapping units.
 
+### Tilt tolerance sweep (`experiment_tilt_tolerance.py`, 2026-12-08)
+
+FEM-only calibration, with the FEM angle-factor shape stretched so that cups fail at 30°, 45°, 60°, or not at all (90°). Same 256 held-out scenarios, paired against no cups.
+
+| Cups fail at | flush − no cups | protruding − no cups | median force factor (flush / protruding) |
+|---|---|---|---|
+| 30° (FEM) | +0.055 ± 0.036 | −0.090 ± 0.050 | 0.49 / 0.24 |
+| 45° | +0.051 ± 0.044 | −0.040 ± 0.050 | 0.54 / 0.40 |
+| 60° | +0.059 ± 0.040 | −0.051 ± 0.045 | 0.53 / 0.45 |
+| never (no tilt derating) | +0.041 ± 0.040 | −0.004 ± 0.047 | 0.99 / 0.58 |
+
+- **Tilt tolerance is not the bottleneck.** Flush cups give about +0.05 whatever the tilt tolerance; protruding cups never beat no cups even with no tilt derating.
+- Earlier, a 4× stronger F0 (synthetic) gave only +0.083. So neither cup strength nor tilt tolerance moves the result much.
+- **The bottleneck is contact:** flush cups touch the object in only about 0.3 cups per grasp on average. Most of the hold comes from link friction, and the cups rarely sit where the arm presses on the object.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
