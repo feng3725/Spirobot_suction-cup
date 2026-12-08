@@ -215,6 +215,23 @@ Held-out validation on the same 256 scenarios, paired against the reference layo
 - **Two different designs reach a similar gain over no cups (about +0.07 to +0.08):** self-similar flush cups, and uniform cups (p = 0, d ≈ 8–9 mm) that protrude half a diameter. Under the synthetic calibration they cannot be separated.
 - With invented cup forces, further optimisation has little value. Real single-cup data is now the main open item.
 
+### Results: full optimisation with the FEM-only calibration (`fem_full.json`, 2026-12-08)
+
+51 trials (23 simulated, 28 rejected by the area limits), top 6 + both references re-evaluated on 2 fresh draws, best 3 validated on 256 held-out scenarios.
+
+| Layout | Selection score | Held-out vs no cups (paired) | Cups placed | Cups touching |
+|---|---|---|---|---|
+| **flush ref (k 0.15, p 1, every unit, lip 0.02)** | −0.006 | **+0.055 ± 0.036** | 24 on links 1–24, 1.5–12.6 mm | 0.3 |
+| GP #32 (k 0.134, p 0.31, lip 0.02) | +0.022 | +0.035 ± 0.031 | 7 on links 1–7, 9.5–11.3 mm | 0.0 |
+| GP #41 (k 0.131, p 0.09, lip 0.075) | +0.039 | −0.011 ± 0.034 | 6 on links 1–6 | 0.0 |
+| GP #36 (k 0.145, p 0, lip 0.02) | +0.048 | −0.049 ± 0.039 | 4 on links 1–4, 12.2 mm | 0.0 |
+| reference (lip 0.25) | −0.036 | −0.090 ± 0.050 | 24 on links 1–24 | 1.3 |
+
+- **The optimiser did not find a useful layout.** Its winners have near-uniform cups (p ≈ 0–0.3) that only fit on the 4–7 base units and never touch the object. Their scores are noise plus small mass/geometry effects.
+- **The best layout is still the hand-set flush, self-similar one**, but it beats no cups by only about 1.5 SE.
+- **Why:** with realistic F0 (0.009·d² N) and the FEM tilt factor (0 at 30°), cups that touch keep little force, so total cup benefit is small compared with the selection noise (about ±0.03 after re-evaluation). The search cannot separate layouts whose true differences are smaller than that.
+- **What would change it:** measured tilt data (if real cups tolerate more tilt than the FEM, cups matter more), a stronger cup design, or restricting the search to self-similar layouts (p ≥ 0.8) so cups actually reach the distal, wrapping units.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
