@@ -78,7 +78,9 @@ class TestConfig:
     press_dir: tuple = (0.0, -1.0, 0.0)
 
 
-def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | None = None) -> mujoco.MjModel:
+def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | None = None,
+               extra=None) -> mujoco.MjModel:
+    """extra(root, obj_pos) may add bodies/actuators to the XML before compiling."""
     robot_xml = Path(robot_xml).resolve()
     root = ET.parse(robot_xml).getroot()
     comp = root.find("compiler")
@@ -98,6 +100,8 @@ def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | No
     pts = surface_points(obj) @ _rot(obj.get("quat", [1, 0, 0, 0])).T
     y = max(face_y_at(z + pz) - py for py, pz in zip(pts[:, 1], pts[:, 2])) + cfg.obj_gap_mm * 1e-3
     add_object(root, obj, (x, y, z), contype=1 | CUP_GROUP_BIT)
+    if extra is not None:
+        extra(root, (x, y, z))
     m = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
     if cfg.contact_timeconst < 2 * cfg.timestep:
         raise ValueError("contact_timeconst must be >= 2 * timestep")

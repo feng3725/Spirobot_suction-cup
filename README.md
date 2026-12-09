@@ -312,6 +312,27 @@ Paired difference to no cups on the same 256 held-out scenarios:
 - Adding cups on links 9–12 changes nothing for plates: the plates sit on links 1–7.
 - **Caveats:** the active cup force and its tilt tolerance are assumptions; the link geometry is the plain extrusion without cone cuts or the elastic layer, which sets the sawtooth and therefore the best lip height; the 2 N press stands in for pressing the arm onto a plate on a table.
 
+### Picking plates off a table (`flat_grasp.py`) and layout optimisation (`opt_flat.py`, 2026-12-08)
+
+**Protocol** (replaces the 2 N external press): the plate lies on a table, both tilted to follow the arm taper. Gravity acts on the plate towards the table. The table is driven along the plate normal by a force-limited position actuator (= the arm pressing down with 1–4 N, random per plate), then retracts 20 mm. "Picked" = the plate stays on the arm under its own weight (moved < 5 mm); then an extra pull (normal / along the arm / random) gives the pull-off. Arm friction 0.3, active vacuum cups (assumed model), one cup per link.
+
+**Optimisation:** GP, 64 trials on 96 training plates (about 12 min), then validation on 192 other plates and a wrapping check on the 256 held-out wrapping scenarios.
+
+| Layout | Picked | Held ≥ 1 N | Mean pull-off | Normal / shear / random | vs reference (log, paired) | Wrapping vs no cups |
+|---|---|---|---|---|---|---|
+| **GP #40: k 0.20, p 1.5, lip 0.039, distal end of face (z 1.0), links 1–11** | **0.91** | 0.91 | **6.07 N** | 5.25 / 7.38 / 5.54 | **+0.697 ± 0.082** | +0.038 ± 0.033 |
+| GP #32 (same, links 1–10) | 0.90 | 0.90 | 5.95 N | 5.20 / 7.33 / 5.14 | +0.665 ± 0.079 | – |
+| reference: k 0.15, p 1, lip 0.1, centre, links 1–8 | 0.85 | 0.78 | 3.56 N | 3.19 / 4.39 / 2.85 | 0 | +0.049 ± 0.028 |
+| no cups | 0.00 | 0.00 | 0 | – | −3.00 ± 0.10 | 0 |
+
+Best layout, cup diameter / lip per link: L1 16.7/0.65 mm, L2 14.6/0.57, L3 12.7/0.50, L4 11.1/0.43, L5 9.7/0.38, L6 8.4/0.33, L7 7.4/0.29, L8 6.4/0.25, L9 5.6/0.22, L10 4.9/0.19, L11 4.3/0.17 mm.
+
+- **The optimiser found a clearly better layout than the hand-set one:** 1.7× the mean pull-off, more plates picked, and the gain holds on unseen plates (+0.70 ± 0.08, about 8 SE).
+- **What it learned:** cups as large as the link allows (k 0.20 = full link thickness on link 1), at the **distal end** of each inner face, where the plate touches the sawtooth of faces, with a **small** lip (about 0.04 d, 0.2–0.65 mm). The distal position makes the earlier, larger lip (0.1) unnecessary.
+- **Wrapping is not hurt** (+0.038 ± 0.033, same as the reference).
+- Cups on links 9–12 add little (links 1–10, 1–11 and 1–12 are within 0.03 of each other), so links 1–10 is a practical choice if tubing is hard.
+- **Caveats:** three variables ended at their search bounds (k at the largest cup that fits, p = 1.5, z = 1), so the true optimum may lie slightly beyond (for example, cups larger than the link thickness would need a wider link). The cup force is the assumed active model, and the sawtooth comes from the simplified link geometry; real printed links will change the best lip and position, so test them physically.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
