@@ -67,6 +67,8 @@ class SuckerLayout:
     x_frac: float = 0.5           # rows=2: 0 = rows touch at the centre line,
                                   # 0.5 = rows at +-t/4 (old layout), 1 = at the face edges
     z_frac: float = 0.5           # along the face: 0 = proximal end, 0.5 = centre, 1 = distal end
+    max_link: int = 0             # only links 1..max_link get cups (0 = no limit); for active
+                                  # cups this is where a vacuum tube still fits
 
     def validate(self) -> None:
         if self.size_ratio <= 0:
@@ -110,6 +112,8 @@ def plan_cups(info: RobotInfo, layout: SuckerLayout,
     # count spacing from the tip so the tip unit always gets a cup
     for idx_from_tip, link in enumerate(range(n, first_link - 1, -1)):
         if idx_from_tip % layout.spacing:
+            continue
+        if layout.max_link and link > layout.max_link:
             continue
         s = info.scale ** -(link - 1)
         d = layout.size_ratio * info.base_width * s ** layout.size_exponent

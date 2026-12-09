@@ -284,6 +284,34 @@ Paired difference to no cups on the same 256 held-out scenarios:
 - **Why cups do not matter here:** the cups sitting where the arm presses (mid and distal units) are small (about 1.5–4.5 mm with k 0.15), so their realistic pull-off force is 0.02–0.2 N, against arm holds of about 1–3 N. The 4× stronger synthetic F0 gave only +0.08.
 - A layout optimisation over these variables would only search noise, so it was not run.
 
+### Active vacuum cups on the base links, and flat plates (`experiment_flat.py`, 2026-12-08)
+
+**Active cup model (assumed, not measured):** F0 = 60 kPa × 0.8 × rim area = 0.0377·d² N, 4.2× the passive FEM+literature value; angle factor = FEM shape stretched to fail at 45° (the pump makes up for small leaks); curvature factor from the FEM. File: `calibration/active/active_vacuum.json`.
+
+**Where a tube fits:** a 2 mm OD tube needs about 6 mm of link thickness (links 1–12), a 4 mm tube about 9 mm (links 1–7/8). `SuckerLayout.max_link` limits cups to those links.
+
+**Wrapping (256 held-out scenarios, vs no cups):** active cups do not help (links 1–12: +0.040 ± 0.029; links 1–8: +0.029 ± 0.030; links 1–8 with lip 0.1: +0.049 ± 0.028), because the base links rarely touch wrapped objects.
+
+**Flat plates** (192 plates, 60–150 × 40–120 × 2–6 mm, acrylic density, friction 0.3–0.6, arm friction 0.3; plate tilted to follow the arm taper, pressed on with 2 N, then pulled normal / along the arm / random):
+
+| Design (k 0.15, one cup per link, links 1–8 unless noted) | Held ≥ 1 N | Mean pull-off | Normal | Shear | Cups touching |
+|---|---|---|---|---|---|
+| no cups | 0.00 | 0.23 N | 0.22 | 0.25 | 0 |
+| active, flush (lip 0.02) | 0.02 | 0.26 N | 0.27 | 0.27 | 0.03 |
+| active, lip 0.05 | 0.06 | 0.39 N | 0.42 | 0.42 | 0.30 |
+| **active, lip 0.1** | **0.64** | **3.20 N** | 2.82 | 4.44 | 3.10 |
+| active, lip 0.1, distal on the face | 0.61 | 3.07 N | 2.63 | 4.39 | 2.93 |
+| active, lip 0.1, links 1–12 | 0.61 | 3.09 N | 2.63 | 4.40 | 2.93 |
+| active, lip 0.2 | 0.40 | 2.12 N | 1.17 | 3.56 | 1.98 |
+| passive (FEM), lip 0.1, distal | 0.23 | 0.61 N | 0.53 | 0.81 | 1.71 |
+
+- **This is where cups add a capability:** without cups the arm cannot hold a plate at all (0 of 192 at ≥ 1 N); active cups on links 1–8 hold 64 % of plates at ≥ 1 N, about 14× the mean pull-off.
+- **Lip height has an optimum near 0.1 d (about 1.3 mm on link 1).** The straight arm's inner faces form a sawtooth (each face parallel to the axis, stepping inward along the taper), so a plate rests on the face corners and misses flush cups. Too much lip (0.2) makes cups tilt and lifts the plate off the other cups.
+- **Lip 0.1 does not hurt wrapping** with active cups on links 1–8 (+0.049 ± 0.028), unlike the 0.25 lip on all links earlier.
+- Passive cups also help plates (23 % held), but about 5× less than active.
+- Adding cups on links 9–12 changes nothing for plates: the plates sit on links 1–7.
+- **Caveats:** the active cup force and its tilt tolerance are assumptions; the link geometry is the plain extrusion without cone cuts or the elastic layer, which sets the sawtooth and therefore the best lip height; the 2 N press stands in for pressing the arm onto a plate on a table.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.

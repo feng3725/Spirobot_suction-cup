@@ -71,6 +71,11 @@ class TestConfig:
     # friction, and link geoms default to 1.0, so with the default the object
     # friction (0.5-1.0) never matters and every arm contact has mu = 1.
     arm_friction: float = 1.0
+    # Optional press after release: a force of press_n N along press_dir acts on
+    # the object during the settle phase (at least 0.3 s) and is removed before
+    # the pull. Used for flat objects that the arm cannot wrap.
+    press_n: float = 0.0
+    press_dir: tuple = (0.0, -1.0, 0.0)
 
 
 def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | None = None) -> mujoco.MjModel:
@@ -217,8 +222,13 @@ def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = No
     # 3: release and settle until the object is still for 0.1 s
     still_needed = int(0.1 / m.opt.timestep)
     still, settled_after = 0, None
+    if cfg.press_n > 0:
+        d.xfrc_applied[obj, :3] = cfg.press_n * np.asarray(cfg.press_dir, float)
+    min_settle = int(0.3 / m.opt.timestep) if cfg.press_n > 0 else 0
     for k in range(int(cfg.settle_time / m.opt.timestep)):
         step()
+        if k < min_settle:
+            continue
         speed = 1e3 * np.linalg.norm(d.qvel[va:va + 3])
         still = still + 1 if speed < cfg.settle_speed_mm_s else 0
         if still >= still_needed:
@@ -226,6 +236,7 @@ def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = No
             break
     p0 = d.xpos[obj].copy()
     settle_drift = 1e3 * np.linalg.norm(p0 - m.body_pos[obj])
+    d.xfrc_applied[obj, :] = 0.0
     cups_held, links_held = contacts()
     if force_model is not None:
         derate()

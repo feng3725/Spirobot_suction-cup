@@ -36,6 +36,10 @@ LAYOUTS = {
     "2 rows edge k.07": dict(size_ratio=0.07, rows=2, stagger=False, x_frac=1.0),
     "2 rows edge distal": dict(size_ratio=0.07, rows=2, stagger=False, x_frac=1.0, z_frac=0.85),
     "2 rows mid k.15": dict(size_ratio=0.15, rows=2, stagger=False, x_frac=0.5),
+    "centre k.15 links1-12": dict(size_ratio=0.15, rows=1, max_link=12),
+    "centre k.15 links1-8": dict(size_ratio=0.15, rows=1, max_link=8),
+    "centre k.15 links1-8 lip.1": dict(size_ratio=0.15, rows=1, max_link=8, lip_ratio=0.1),
+    "centre k.15 links1-8 lip.05": dict(size_ratio=0.15, rows=1, max_link=8, lip_ratio=0.05),
     "2 rows edge k.15": dict(size_ratio=0.15, rows=2, stagger=False, x_frac=1.0),
 }
 
@@ -67,7 +71,7 @@ def main() -> None:
     if args.arm_friction is not None:
         test = replace(test, arm_friction=args.arm_friction)
 
-    lays = {k: SuckerLayout(**BASE, **LAYOUTS[k]) for k in args.layouts}
+    lays = {k: SuckerLayout(**{**BASE, **LAYOUTS[k]}) for k in args.layouts}
     jobs = [dict(number=f"pl_{i}", layout=asdict(l), robot_dir=args.robot_dir, work_dir=str(out / "xml"),
                  test=asdict(test), scenarios=scen, calibration=cal, keep_xml=False,
                  objective="log", success_n=1.0) for i, l in enumerate(lays.values())]
