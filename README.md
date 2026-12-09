@@ -363,6 +363,20 @@ The rerun GP (64 trials) did not rediscover the previous optimum, which is still
 - k is again at its bound (the cup fills the link); more grip needs still wider links or two cups per link.
 - Cups do not change wrapping on the wider arm. How the thicker arm itself wraps compared with the standard arm was not checked here (an earlier 0.4 thickness arm wrapped better than the standard one).
 
+### Wrapping of the arm itself: standard vs wider arm (`experiment_arm_width.py`, 2026-12-09)
+
+No cups, same 256 held-out wrapping scenarios, 30 N tendon, paired against the standard arm:
+
+| Arm friction | Arm (link 1 thickness) | Held | ≥ 1 N | Mean pull-off | vs standard (log, paired) |
+|---|---|---|---|---|---|
+| 1.0 | standard (16.7 mm) | 164/256 | 0.55 | 2.52 N | 0 |
+| 1.0 | wider, thickness ratio 0.3 (25.1 mm) | 191/256 | 0.66 | 2.90 N | +0.296 ± 0.062 |
+| 0.3 | standard | 143/256 | 0.49 | 2.11 N | 0 |
+| 0.3 | wider | 174/256 | 0.60 | 2.49 N | +0.318 ± 0.059 |
+
+- The wider arm wraps better at both frictions (about 5 SE), in every pull direction. It holds more objects because a thicker unit gives a wider contact band, so tilted objects slip off less easily.
+- **Caveat:** the simulated joint stiffness does not depend on unit thickness (the same `xml_generator.py` stiffness is used). A real printed arm that is 1.5× thicker has a stiffer elastic layer and needs more tendon force to curl the same way. Check the bending stiffness of a printed wide arm, or scale the tendon force, before relying on this.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
