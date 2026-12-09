@@ -272,10 +272,18 @@ def sphere_kin(r, z, R):
 class SuctionCup:
     def __init__(self, d=8.0, td=0.1, mu=0.2, nu=0.45, cone_deg=30.0,
                  mu_f=0.5, ns=60, nt=12, kpen=1e3, vd_frac=0.01,
-                 r_stalk_frac=0.15, p_min=0.0, sphere_radius=math.inf, verbose=False):
+                 r_stalk_frac=0.15, p_min=0.0, sphere_radius=math.inf, verbose=False,
+                 active_dp=None):
         self.p = dict(d=d, td=td, mu=mu, nu=nu, cone_deg=cone_deg, mu_f=mu_f,
                       ns=ns, nt=nt, kpen=kpen, vd_frac=vd_frac,
                       r_stalk_frac=r_stalk_frac, p_min=p_min, sphere_radius=sphere_radius)
+        # ACTIVE vacuum (pump-regulated cavity pressure p_amb - dp, MPa).
+        # None = passive cup (original behaviour, code path unchanged).
+        if active_dp is not None:
+            if not 0 < active_dp < P_AMB:
+                raise ValueError("active dp must be in (0, p_amb)")
+            self.p["active_dp"] = float(active_dp)
+        self.active_dp = active_dp
         # substrate: flat plane z = 0 (R = inf, original code path, unchanged)
         # or rigid convex sphere, top at z = 0 on the axis, centre (0, -R)
         if not sphere_radius > 0:
@@ -383,7 +391,10 @@ class SuctionCup:
             dr = np.where(a, self.tcoord(U) - np.nan_to_num(self.anchor), 0.0)
             Ec += 0.5 * self.k * np.sum(self.Ac * dr ** 2)
         Eg = 0.0
-        if self.gas is not None:
+        if self.gas is not None and self.gas.get("active"):
+            # pump-regulated: G(V) = dp (V - V0), dp = current pressure difference
+            Eg = self.gas["dp"] * (self.volume(U) - self.gas["V0"])
+        elif self.gas is not None:
             V = self.volume(U)
             Vt = V + self.gas["Vd"]
             if Vt <= 0:
@@ -529,7 +540,16 @@ class SuctionCup:
                         rows.append(rd[slip]); cols.append(zd[slip])
                         vals.append(-self.mu_f * kA[slip] * sgn[slip])
         # gas
-        if self.gas is not None:
+        if self.gas is not None and self.gas.get("active"):
+            # constant pressure difference: gradient dp dV, Hessian dp d2V
+            _, dV, d2V = self.volume_vgh(U)
+            dV = np.asarray(dV).ravel()
+            dp = self.gas["dp"]
+            g[self.cdofs] += dp * dV
+            if need_K:
+                d2V = np.asarray(d2V).reshape(len(dV), len(dV))
+                rows.append(self.crows); cols.append(self.ccols); vals.append((dp * d2V).ravel())
+        elif self.gas is not None:
             V, dV, d2V = self.volume_vgh(U)
             V = float(V)
             dV = np.asarray(dV).ravel()
@@ -692,7 +712,10 @@ class SuctionCup:
                    seal_z_mm=float(self.zc(U)[k]) if k >= 0 else float("nan"),
                    contact_rmin_mm=float(self.rc(U)[self.gap(U) < 0].min()) if k >= 0 else float("nan"),
                    n_contact_groups=int(np.sum(np.diff(np.concatenate([[0], (self.gap(U) < 0).astype(int)])) == 1)))
-        if self.gas is not None:
+        if self.gas is not None and self.gas.get("active"):
+            rec["volume_mm3"] = self.volume(U)
+            rec["p_cav_kpa"] = 1e3 * (P_AMB - self.gas["dp"])
+        elif self.gas is not None:
             V = self.volume(U)
             rec["volume_mm3"] = V
             rec["p_cav_kpa"] = 1e3 * self.gas["C"] / (V + self.gas["Vd"])
@@ -711,7 +734,7 @@ class SuctionCup:
         return rec
 
     # ---- procedure ---------------------------------------------------------
-    def run(self, preload, n_press=40, n_pull=60, max_pull_factor=4.0):
+    def run(self, preload, n_press=40, n_pull=60, max_pull_factor=4.0, n_evac=6):
         h = self.geom["h_inner"]
         hist = []
         t0 = time.time()
@@ -748,19 +771,73 @@ class SuctionCup:
         # ---- seal ----
         k = self.outermost_contact(U)
         if k < 0:
-            raise RuntimeError("no contact after preload")
+            if self.active_dp is None:
+                raise RuntimeError("no contact after preload")
+            # active: no closed contact ring -> the pump cannot evacuate
+            return dict(pulloff_n=0.0, status="no_seal", preload_n=Fp, preload_target_n=preload,
+                        preload_reached=preload_reached, delta_press_mm=delta,
+                        delta_touch_mm=self.delta_touch, sphere_radius_mm=self.R,
+                        V0_mm3=float("nan"), Vd_mm3=float("nan"), at_peak=None,
+                        shape_seal=None, shape_peak=None, runtime_s=time.time() - t0,
+                        history=hist, geom=self.geom, params=self.p, ndof=self.ndof,
+                        nelem=len(self.E), n_newton_solves=self.n_newton,
+                        n_newton_iters=self.n_iter, n_fallback=self.n_fallback,
+                        active_dp_mpa=self.active_dp, evac=None)
         self.set_seal_index(k)
         V0 = self.volume(U)
         Vd = self.p["vd_frac"] * self.geom["V_cav0"]
-        self.gas = dict(V0=V0, Vd=Vd, Vt0=V0 + Vd, C=P_AMB * (V0 + Vd))
+        if self.active_dp is None:
+            self.gas = dict(V0=V0, Vd=Vd, Vt0=V0 + Vd, C=P_AMB * (V0 + Vd))
+        else:
+            # pump: cavity pressure p_amb - dp, dp ramped below at fixed stalk
+            self.gas = dict(active=True, dp=0.0, V0=V0, Vd=Vd)
         delta_press = delta
         shape_seal = (self.X + U.reshape(-1, 2))[self.outline].tolist()
         shape_peak = None
+        peak, status = -np.inf, "max_displacement"
+        evac = None
+        # ---- evacuation (active only): ramp dp 0 -> active_dp, stalk held ----
+        if self.active_dp is not None:
+            dpt = self.active_dp
+            inc = dpt / n_evac
+            dp_cur = 0.0
+            evac = dict(n_target=n_evac, n_steps=0, completed=False)
+            while dp_cur < dpt * (1 - 1e-12):
+                if inc < 1e-3 * dpt:
+                    status = "no_convergence"
+                    break
+                dp_new = min(dp_cur + inc, dpt)
+                saved = (self.kseal, self.segmask.copy())
+                self.gas["dp"] = dp_new
+                Un = self.solve_step(delta, U)
+                if Un is None:
+                    self.set_seal_index(saved[0])
+                    self.gas["dp"] = dp_cur
+                    inc *= 0.5
+                    continue
+                U, dp_cur = Un, dp_new
+                self.commit(U)
+                rec = self.state(U, delta, "evac")
+                rec["dp_kpa"] = 1e3 * dp_cur
+                hist.append(rec)
+                evac["n_steps"] += 1
+                if self.verbose:
+                    print(f"  evac dp={1e3 * dp_cur:.2f}kPa F={rec['force_n']:+.4f} "
+                          f"rs={rec['seal_radius_mm']:.3f} nc={rec['n_contact']}", flush=True)
+                if rec["n_contact"] == 0:
+                    status = "seal_lost"
+                    break
+                if rec["force_n"] > peak:
+                    peak = rec["force_n"]
+                    shape_peak = (self.X + U.reshape(-1, 2))[self.outline].tolist()
+            evac["completed"] = bool(dp_cur >= dpt * (1 - 1e-12))
+            evac["force_end_n"] = hist[-1]["force_n"] if evac["n_steps"] else float("nan")
+            if not evac["completed"] and status == "max_displacement":
+                status = "no_convergence"
         # ---- pull ----
         step = h / n_pull
-        peak, status = -np.inf, "max_displacement"
         delta_max = delta_press + max_pull_factor * h
-        while delta < delta_max:
+        while delta < delta_max and (evac is None or (evac["completed"] and status == "max_displacement")):
             if step < 1e-4 * h:
                 status = "no_convergence"
                 break
@@ -791,9 +868,10 @@ class SuctionCup:
                 peak = rec["force_n"]
                 shape_peak = (self.X + U.reshape(-1, 2))[self.outline].tolist()
             step = min(step * 1.5, h / n_pull)
-        pulls = [r for r in hist if r["phase"] == "pull" and r["n_contact"] > 0]
+        pulls = [r for r in hist if r["phase"] in ("pull", "evac") and r["n_contact"] > 0]
         best = max(pulls, key=lambda r: r["force_n"]) if pulls else None
-        return dict(pulloff_n=peak if np.isfinite(peak) else float("nan"),
+        extra = {} if self.active_dp is None else dict(active_dp_mpa=self.active_dp, evac=evac)
+        return extra | dict(pulloff_n=peak if np.isfinite(peak) else float("nan"),
                     status=status, preload_n=Fp, preload_target_n=preload,
                     preload_reached=preload_reached, delta_press_mm=delta_press,
                     delta_touch_mm=self.delta_touch, sphere_radius_mm=self.R,
@@ -813,14 +891,19 @@ def run_case(args, case):
     cup = SuctionCup(d=d, td=args.td, mu=args.mu, nu=args.nu, cone_deg=args.cone,
                      mu_f=args.mu_f, ns=args.ns, nt=args.nt, kpen=args.kpen,
                      vd_frac=args.vd_frac, r_stalk_frac=args.stalk, p_min=args.p_min,
-                     sphere_radius=R, verbose=args.verbose)
+                     sphere_radius=R, verbose=args.verbose,
+                     active_dp=None if args.active_dp is None else 1e-3 * args.active_dp)
     pre = args.preload if args.preload is not None else default_preload(d, args.preload_factor)
-    res = cup.run(pre, max_pull_factor=args.max_pull_factor)
+    kw = {} if args.active_dp is None else dict(n_evac=args.n_evac)
+    res = cup.run(pre, max_pull_factor=args.max_pull_factor, **kw)
     return res
 
 
-def case_tag(d, R, mu_f):
-    return f"d{d:g}_muf{mu_f:g}" if math.isinf(R) else f"d{d:g}_R{R:g}_muf{mu_f:g}"
+def case_tag(d, R, mu_f, active_dp=None, mu=None):
+    tag = f"d{d:g}_muf{mu_f:g}" if math.isinf(R) else f"d{d:g}_R{R:g}_muf{mu_f:g}"
+    if active_dp is not None:
+        tag += f"_dp{active_dp:g}kPa" + ("" if mu is None or mu == 0.2 else f"_mu{mu:g}")
+    return tag
 
 
 def main(argv=None):
@@ -854,6 +937,12 @@ def main(argv=None):
     ap.add_argument("--traces", default=None, help="directory for per-case force traces")
     ap.add_argument("--summary", default=None, help="write JSON summary")
     ap.add_argument("--jobs", type=int, default=1, help="parallel processes for several cases")
+    ap.add_argument("--active-dp", type=float, default=None, metavar="KPA",
+                    help="ACTIVE vacuum: after sealing at the preload, ramp the cavity pressure to "
+                         "p_amb - dp (pump, stalk held), then pull at constant cavity pressure "
+                         "(default off = passive cup)")
+    ap.add_argument("--n-evac", type=int, default=6,
+                    help="load steps of the dp ramp at the held preload position (active only)")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args(argv)
 
@@ -864,6 +953,8 @@ def main(argv=None):
     rows, summ = [], []
 
     def report(case, res):
+        if args.active_dp is not None:
+            return report_active(case, res)
         d, R = case
         ub = P_AMB * math.pi * d ** 2 / 4
         ap_ = res["at_peak"] or {}
@@ -905,6 +996,67 @@ def main(argv=None):
                                                     "pulloff_n", "notes"])
                 wr.writeheader()
                 wr.writerows(rows)
+        if args.summary:
+            with open(args.summary, "w") as fh:
+                json.dump(summ, fh, indent=1, default=float)
+
+    def report_active(case, res):
+        d, R = case
+        dpk = args.active_dp
+        ub = 1e-3 * dpk * math.pi * d ** 2 / 4  # dp * pi d^2 / 4
+        ap_ = res["at_peak"] or {}
+        F = res["pulloff_n"]
+        if res["status"] == "no_seal":
+            F = 0.0
+        elif np.isfinite(F):
+            F = max(F, 0.0)
+        fs = ap_.get("suction_force_n", float("nan"))
+        fc = ap_.get("contact_fz_n", float("nan"))
+        ev = res.get("evac") or {}
+        print(f"ACTIVE dp={dpk:g} kPa d={d:5.1f} mm R={R:g} mm F={F:.4f} N (bound dp*pi*d^2/4={ub:.4f} N, "
+              f"ratio {F / ub:.3f}) status={res['status']} phase_at_peak={ap_.get('phase')} "
+              f"preload={res['preload_n']:.3f} N evac_steps={ev.get('n_steps')} "
+              f"F_end_evac={ev.get('force_end_n', float('nan')):+.4f} N "
+              f"r_seal_peak={ap_.get('seal_radius_mm', float('nan')):.3f} mm "
+              f"delta_peak={ap_.get('delta_mm', float('nan')):+.4f} mm "
+              f"dp*pi*rs^2={fs:.4f} N contact_fz={fc:+.4f} N balance_err={F - (fs - fc):+.2e} N "
+              f"frozen_fallback_at_peak={ap_.get('frozen_fallback')} "
+              f"friction_excess={ap_.get('friction_excess_n', float('nan')):.4f} N "
+              f"runtime={res['runtime_s']:.1f} s ndof={res['ndof']} "
+              f"newton solves/iters={res['n_newton_solves']}/{res['n_newton_iters']}", flush=True)
+        surf = "flat plane" if math.isinf(R) else f"rigid convex sphere R={R:g}mm on axis"
+        lb = res["status"] not in ("seal_lost", "no_seal")
+        note = (f"FEM custom axisymmetric P2 (JAX+SciPy), ACTIVE vacuum dp={dpk:g}kPa (ideal pump, "
+                f"constant cavity pressure, no leakage), {surf}, mu={args.mu}MPa, nu={args.nu}, "
+                f"t/d={args.td}, cone={args.cone}deg, mu_f={args.mu_f}, "
+                f"preload={res['preload_n']:.3g}N, seal=outermost contact node, "
+                f"end={res['status']}" + (" (LOWER BOUND)" if lb else ""))
+        rows.append(dict(diameter_mm=f"{d:g}", angle_deg="0",
+                         surface_radius_mm="" if math.isinf(R) else f"{R:g}",
+                         pulloff_n=f"{F:.4f}", notes=note))
+        summ.append({k: v for k, v in res.items() if k != "history"} |
+                    dict(pulloff_reported_n=F, bound_dp_n=ub, ratio_to_bound=F / ub,
+                         lower_bound=lb, active_dp_kpa=dpk))
+        if args.traces:
+            os.makedirs(args.traces, exist_ok=True)
+            fn = os.path.join(args.traces, f"trace_{case_tag(d, R, args.mu_f, dpk, args.mu)}.csv")
+            keys = ["phase", "delta_mm", "dp_kpa", "force_n", "p_cav_kpa", "volume_mm3",
+                    "seal_radius_mm", "seal_z_mm", "contact_rmin_mm", "n_contact", "n_contact_groups",
+                    "frozen_fallback", "friction_excess_n", "suction_force_n", "contact_fz_n"]
+            with open(fn, "w", newline="") as fh:
+                wr = csv.DictWriter(fh, fieldnames=keys)
+                wr.writeheader()
+                for r in res["history"]:
+                    rr = dict(r)
+                    if "dp_kpa" not in rr:
+                        rr["dp_kpa"] = dpk if r["phase"] == "pull" else 0.0
+                    wr.writerow({k: rr[k] for k in keys})
+        if args.csv:
+            with open(args.csv, "w", newline="") as fh:
+                wr = csv.DictWriter(fh, fieldnames=["diameter_mm", "angle_deg", "surface_radius_mm",
+                                                    "pulloff_n", "notes"])
+                wr.writeheader()
+                wr.writerows(sorted(rows, key=lambda r: float(r["diameter_mm"])))
         if args.summary:
             with open(args.summary, "w") as fh:
                 json.dump(summ, fh, indent=1, default=float)

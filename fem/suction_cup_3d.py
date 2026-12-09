@@ -377,11 +377,20 @@ class LinSolver:
 class SuctionCup3D:
     def __init__(self, d=8.0, theta_deg=0.0, td=0.1, mu=0.2, nu=0.45, cone_deg=30.0,
                  mu_f=0.5, ns=20, nt=4, nph=8, kpen=1e3, vd_frac=0.01,
-                 r_stalk_frac=0.15, grade=2.0, tol_rel=1e-8, seal_tol=None, verbose=True):
+                 r_stalk_frac=0.15, grade=2.0, tol_rel=1e-8, seal_tol=None, verbose=True,
+                 active_dp=None):
         self.p = dict(d=d, theta_deg=theta_deg, td=td, mu=mu, nu=nu, cone_deg=cone_deg,
                       mu_f=mu_f, ns=ns, nt=nt, nph=nph, kpen=kpen, vd_frac=vd_frac,
                       r_stalk_frac=r_stalk_frac, grade=grade, tol_rel=tol_rel,
                       seal_tol=seal_tol)
+        # ACTIVE vacuum: pump holds the cavity at p_amb - active_dp [MPa] after
+        # sealing. None = passive cup (original code path; the key is only
+        # added when active so that passive checkpoints still resume).
+        if active_dp is not None:
+            if not 0 < active_dp < P_AMB:
+                raise ValueError("active dp must be in (0, p_amb)")
+            self.p["active_dp"] = float(active_dp)
+        self.active_dp = active_dp
         self.verbose = verbose
         m = build_mesh(d, td, cone_deg, ns, nt, nph, grade, r_stalk_frac)
         self.X, self.E, self.sn, self.geom = m["X"], m["E"], m["sn"], m["geom"]
@@ -676,7 +685,10 @@ class SuctionCup3D:
             dt = (self.xc(U) - np.nan_to_num(self.anchor)) @ self.P
             Ec += 0.5 * np.sum(np.where(a, self.kA * np.sum(dt * dt, axis=1), 0.0))
         Eg = 0.0
-        if self.gas is not None:
+        if self.gas is not None and self.gas.get("active"):
+            # pump-regulated cavity: G(V) = dp (V - V0) (half model)
+            Eg = self.gas["dp"] * (self.volume(U) - self.gas["V0"])
+        elif self.gas is not None:
             V = self.volume(U)
             Vt = V + self.gas["Vd"]
             if Vt <= 0:
@@ -739,7 +751,16 @@ class SuctionCup3D:
                     r, c, v = self._blocks(self.cn[slip], B)
                     er.append(r); ec.append(c); ev.append(v)
         rank1 = None
-        if self.gas is not None:
+        if self.gas is not None and self.gas.get("active"):
+            # constant pressure difference: gradient dp dV, Hessian dp d2V
+            # (no rank-one term)
+            _, dV, (hr, hc, hv) = self.volume_gh(U, need_H=need_K)
+            dp = self.gas["dp"]
+            g += dp * dV
+            if need_K:
+                for r, c, v in zip(hr, hc, hv):
+                    er.append(r); ec.append(c); ev.append(dp * v)
+        elif self.gas is not None:
             V, dV, (hr, hc, hv) = self.volume_gh(U, need_H=need_K)
             Vt = V + self.gas["Vd"]
             if Vt <= 0:  # only reached by line-search trial points
@@ -922,7 +943,10 @@ class SuctionCup3D:
         fg = 0.0
         if self.gas is not None:
             V, dV, _ = self.volume_gh(U, need_H=False)
-            G1 = P_AMB - self.gas["C"] / (V + self.gas["Vd"])
+            if self.gas.get("active"):
+                G1 = self.gas["dp"]
+            else:
+                G1 = P_AMB - self.gas["C"] / (V + self.gas["Vd"])
             fg = 2.0 * G1 * float(np.sum(dV.reshape(-1, 3)[:, 2]))
         return fc, fg
 
@@ -938,7 +962,11 @@ class SuctionCup3D:
                    rim_all=int(ri["rim_all"]), frac_cols=ri["frac_cols"],
                    seal_R_min_mm=float(np.nanmin(ri["seal_R"])) if np.any(np.isfinite(ri["seal_R"])) else float("nan"),
                    seal_R_max_mm=float(np.nanmax(ri["seal_R"])) if np.any(np.isfinite(ri["seal_R"])) else float("nan"))
-        if self.gas is not None:
+        if self.gas is not None and self.gas.get("active"):
+            rec["volume_mm3"] = 2 * self.volume(U)
+            rec["p_cav_kpa"] = 1e3 * (P_AMB - self.gas["dp"])
+            rec["dp_kpa"] = 1e3 * self.gas["dp"]
+        elif self.gas is not None:
             V = self.volume(U)
             rec["volume_mm3"] = 2 * V
             rec["p_cav_kpa"] = 1e3 * self.gas["C"] / (V + self.gas["Vd"])
@@ -962,7 +990,7 @@ class Runner:
     ring-closing preload), pull, done."""
 
     def __init__(self, cup, preload, case_dir, n_press=40, n_pull=60, max_pull_factor=4.0,
-                 probe=False, probe_max_factor=10.0):
+                 probe=False, probe_max_factor=10.0, n_evac=6):
         self.cup = cup
         self.dir = case_dir
         os.makedirs(case_dir, exist_ok=True)
@@ -978,6 +1006,10 @@ class Runner:
                       peak=-1e300, peak_rec=None, seal=None, delta_press=None,
                       closing_preload=None, end=None, hist=[],
                       counters=dict(newton=0, iters=0, fallback=0, t_factor=0.0, t_assemble=0.0))
+        if cup.active_dp is not None:
+            # active vacuum: evacuation ramp (phase "evac") between press and pull
+            self.s["n_evac"] = n_evac
+            self.s["evac"] = None
 
     # ---- predictor ----
     def remember(self, Un):
@@ -993,27 +1025,42 @@ class Runner:
         return self.cup.U + self.dU * (s["step"] / s["last_step"])
 
     # ---- persistence ----
-    def save(self):
+    def save(self, path=None, status=True):
         c = self.cup
         s = dict(self.s)
         s["counters"] = dict(newton=c.n_newton, iters=c.n_iter, fallback=c.n_fallback,
                              t_factor=c.t_factor, t_assemble=c.t_assemble)
         meta = dict(version=CKPT_VERSION, params=c.p, state=s,
                     gas=c.gas, mask=c.mask.tolist())
-        tmp = self.ck + ".tmp"
+        path = path or self.ck
+        tmp = path + ".tmp"
         with open(tmp, "wb") as fh:
             np.savez(fh, U=c.U, anchor=c.anchor, x_prev=c.x_prev,
                      dU=self.dU if self.dU is not None else np.zeros(0),
                      U_peak=self.U_peak if self.U_peak is not None else np.zeros(0),
                      meta=np.array(json.dumps(meta, default=float)))
-        os.replace(tmp, self.ck)
-        self.write_status()
+        os.replace(tmp, path)
+        if status:
+            self.write_status()
 
-    def load(self):
+    # parameters that do not affect the press phase (the cavity is open and
+    # the seal test is only evaluated at its end): a preload snapshot may be
+    # shared between cases that differ only in these
+    PRESS_INDEPENDENT = ("seal_tol", "active_dp")
+
+    def load(self, path=None, from_preload=False):
         c = self.cup
-        z = np.load(self.ck, allow_pickle=False)
+        z = np.load(path or self.ck, allow_pickle=False)
         meta = json.loads(str(z["meta"]))
-        if meta["params"] != json.loads(json.dumps(c.p)):
+        mine = json.loads(json.dumps(c.p))
+        if from_preload:
+            a = {k: v for k, v in meta["params"].items() if k not in self.PRESS_INDEPENDENT}
+            b = {k: v for k, v in mine.items() if k not in self.PRESS_INDEPENDENT}
+            if a != b:
+                raise SystemExit(f"preload snapshot parameters differ:\n{meta['params']}\n{c.p}")
+            if meta["state"]["phase"] != "press" or meta["gas"] is not None:
+                raise SystemExit("not a preload snapshot (phase must be 'press', cavity open)")
+        elif meta["params"] != mine:
             raise SystemExit(f"checkpoint parameters differ from command line:\n{meta['params']}\n{c.p}")
         c.U = z["U"].copy()
         c.anchor = z["anchor"].copy()
@@ -1026,6 +1073,16 @@ class Runner:
         k = self.s["counters"]
         c.n_newton, c.n_iter, c.n_fallback = k["newton"], k["iters"], k["fallback"]
         c.t_factor, c.t_assemble = k["t_factor"], k["t_assemble"]
+        if from_preload:
+            # continue as this case: reset the case-specific entries of the state
+            pre = self.s
+            self.s = dict(pre)
+            if c.active_dp is not None:
+                self.s.setdefault("n_evac", 6)
+                self.s["evac"] = None
+            self.s["preload_from"] = os.path.dirname(os.path.abspath(path))
+            self.s["preload_runtime_s"] = pre["runtime_s"]  # runtime_s stays inclusive
+            self.s["n_chunks"] = 0
 
     def write_status(self, final=False):
         c, s = self.cup, self.s
@@ -1044,6 +1101,11 @@ class Runner:
                   newton_solves=c.n_newton, newton_iters=c.n_iter, fallbacks=c.n_fallback,
                   t_factor_s=c.t_factor, t_assemble_s=c.t_assemble,
                   seal_tol_mm=c.seal_tol,
+                  **({} if c.active_dp is None else dict(
+                      active_dp_kpa=1e3 * c.active_dp, evac=s.get("evac"),
+                      bound_dp_n=c.active_dp * math.pi * c.p["d"] ** 2 / 4,
+                      preload_from=s.get("preload_from"),
+                      preload_runtime_s=s.get("preload_runtime_s"))),
                   solver="pardiso" if c.lin.use_pardiso else "superlu",
                   updated=time.strftime("%Y-%m-%d %H:%M:%S"))
         if s["end"] == "no_seal":
@@ -1054,10 +1116,11 @@ class Runner:
             json.dump(st, fh, indent=1, default=float)
         os.replace(tmp, os.path.join(self.dir, "status.json"))
         with open(os.path.join(self.dir, "trace.csv"), "w", newline="") as fh:
-            wr = csv.DictWriter(fh, fieldnames=TRACE_KEYS)
+            keys = TRACE_KEYS if c.active_dp is None else TRACE_KEYS + ["dp_kpa"]
+            wr = csv.DictWriter(fh, fieldnames=keys)
             wr.writeheader()
             for r in s["hist"]:
-                wr.writerow({k: r.get(k, "") for k in TRACE_KEYS})
+                wr.writerow({k: r.get(k, "") for k in keys})
         return st
 
     def log(self, msg):
@@ -1112,6 +1175,9 @@ class Runner:
 
     def _end_press(self):
         c, s = self.cup, self.s
+        if s["phase"] == "press" and c.gas is None:
+            # snapshot of the end of the press (open cavity) for --from-preload
+            self.save(os.path.join(self.dir, "preload.npz"), status=False)
         s["delta_press"] = s["delta"]
         ri = c.ring_info(c.U)
         s["seal"] = dict(ring_closed=ri["closed"], rim_all=ri["rim_all"],
@@ -1129,11 +1195,72 @@ class Runner:
         c.set_mask(ri["mask"])
         V0 = c.volume(c.U)
         Vd = c.p["vd_frac"] * c.geom["V_cav0"] / 2.0  # half model
+        if c.active_dp is not None:
+            c.gas = dict(active=True, dp=0.0, V0=V0, Vd=Vd)
+            s["seal"].update(V0_mm3=2 * V0, mask=c.mask.tolist())
+            self.log(f"  sealed: V0={2 * V0:.4f} mm^3 mask={c.mask.tolist()}; "
+                     f"evacuating to dp={1e3 * c.active_dp:g} kPa at fixed stalk")
+            s["phase"] = "evac"
+            n = s.get("n_evac", 6)
+            s["evac"] = dict(dp_target=c.active_dp, dp=0.0, inc=c.active_dp / n, n_steps=0,
+                             completed=False, force_end_n=None)
+            s["step"] = c.active_dp / n
+            return
         c.gas = dict(V0=V0, Vd=Vd, Vt0=V0 + Vd, C=P_AMB * (V0 + Vd))
         s["seal"].update(V0_mm3=2 * V0, Vd_mm3=2 * Vd, mask=c.mask.tolist())
         self.log(f"  sealed: V0={2 * V0:.4f} mm^3 mask={c.mask.tolist()}")
         s["phase"] = "pull"
         s["step"] = self.h / s["n_pull"]
+
+    def _evac_attempt(self):
+        """Active vacuum: one increment of the pump pressure difference at the
+        held preload stalk position (the predictor works on dp increments)."""
+        c, s = self.cup, self.s
+        e = s["evac"]
+        tgt = e["dp_target"]
+        if e["inc"] < 1e-3 * tgt:
+            return self._finish("no_convergence")
+        dp_new = min(e["dp"] + e["inc"], tgt)
+        s["step"] = dp_new - e["dp"]
+        saved = c.mask.copy()
+        c.gas["dp"] = dp_new
+        Un = c.solve_step(s["delta"], c.U, self.predict())
+        if Un is None:
+            c.gas["dp"] = e["dp"]
+            c.set_mask(saved)
+            e["inc"] *= 0.5
+            return
+        rec, ri = c.record(Un, s["delta"], "evac")
+        detached = not ri["closed"]
+        if detached and e["inc"] > tgt / 64:
+            c.gas["dp"] = e["dp"]
+            c.set_mask(saved)
+            e["inc"] *= 0.5
+            return
+        self.remember(Un)
+        c.U = Un
+        c.commit(Un)
+        e["dp"] = dp_new
+        e["n_steps"] += 1
+        s["hist"].append(rec)
+        s["n_steps"] += 1
+        self.log(f"  evac dp={1e3 * dp_new:.2f}kPa F={rec['force_n']:+.4f} Fx={rec['force_x_n']:+.4f} "
+                 f"Rs=[{rec['seal_R_min_mm']:.3f},{rec['seal_R_max_mm']:.3f}] nc={rec['n_contact']} "
+                 f"ring={rec['ring_closed']} inc={1e3 * s['step']:.2f}kPa")
+        if detached:
+            e["force_end_n"] = rec["force_n"]
+            return self._finish("seal_lost")
+        if rec["force_n"] > s["peak"]:
+            s["peak"] = rec["force_n"]
+            self.U_peak = c.U.copy()
+            s["peak_rec"] = rec
+        if dp_new >= tgt * (1 - 1e-12):
+            e["completed"] = True
+            e["force_end_n"] = rec["force_n"]
+            s["phase"] = "pull"
+            s["step"] = self.h / s["n_pull"]
+            return
+        e["inc"] = min(e["inc"] * 1.5, tgt / s.get("n_evac", 6))
 
     def _finish_no_seal(self, end):
         s = self.s
@@ -1195,6 +1322,8 @@ class Runner:
                 break
             if self.s["phase"] in ("press", "probe"):
                 self._press_attempt()
+            elif self.s["phase"] == "evac":
+                self._evac_attempt()
             else:
                 self._pull_attempt()
             self.s["runtime_s"] = rt0 + time.time() - t_start
@@ -1254,7 +1383,7 @@ def selftest(args):
 # --------------------------------------------------------------------------
 # collect results
 # --------------------------------------------------------------------------
-def collect(out, csv_path, primary_mesh="16x6x8"):
+def collect(out, csv_path, primary_mesh="16x6x8", active_only=None):
     """Write <out>/cases.csv (every case) and the calibration CSV with the
     primary set only: finished cases with the default seal tolerance, the
     baseline preload factor 0.2 and the primary mesh (one row per angle, so
@@ -1281,10 +1410,19 @@ def collect(out, csv_path, primary_mesh="16x6x8"):
             delta_at_peak_mm=(st.get("at_peak") or {}).get("delta_mm"),
             p_cav_peak_kpa=(st.get("at_peak") or {}).get("p_cav_kpa"),
             runtime_s=round(st["runtime_s"]), chunks=st["n_chunks"], steps=st["n_steps"],
-            newton_iters=st["newton_iters"], note=st.get("note", "")))
+            newton_iters=st["newton_iters"], note=st.get("note", ""),
+            active_dp_kpa=st.get("active_dp_kpa", ""),
+            bound_dp_n=st.get("bound_dp_n", ""),
+            ratio_to_bound=(st["pulloff_n"] / st["bound_dp_n"]
+                            if st.get("bound_dp_n") and st["pulloff_n"] is not None else ""),
+            preload_from=os.path.basename(st.get("preload_from") or "")))
     if not rows:
         print("no cases found")
         return
+    if all(r["active_dp_kpa"] == "" for r in rows):  # passive-only directory: original columns
+        for r in rows:
+            for k in ("active_dp_kpa", "bound_dp_n", "ratio_to_bound", "preload_from"):
+                del r[k]
     with open(os.path.join(out, "cases.csv"), "w", newline="") as fh:
         wr = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
         wr.writeheader()
@@ -1301,9 +1439,21 @@ def collect(out, csv_path, primary_mesh="16x6x8"):
             what = "sealed but stalk force never tensile before seal loss -> 0"
         else:
             what = f"end={r['end']}" + (" LOWER BOUND" if r["lower_bound"] else "")
-        note = (f"FEM custom 3D half-model 27-node hex {r['mesh']} ({r['ndof']} dof), "
-                f"tilted rigid plane, pull along cup axis, mu=0.2MPa nu=0.45 t/d=0.1 cone=30deg "
-                f"mu_f=0.5 Vd=0.01Vcav, seal tol {r['seal_tol_um']:.2g}um, no leakage; {what}")
+        if r.get("active_dp_kpa", "") != "":
+            if active_only is not None and abs(r["active_dp_kpa"] - active_only) > 1e-9:
+                continue
+            if r["end"] == "no_seal":
+                what = what.replace("cannot seal", "pump cannot evacuate (no_seal)")
+            note = (f"FEM custom 3D half-model 27-node hex {r['mesh']} ({r['ndof']} dof), "
+                    f"tilted rigid plane, pull along cup axis, ACTIVE vacuum dp={r['active_dp_kpa']:g}kPa "
+                    f"(ideal pump, constant cavity pressure, no leakage), mu=0.2MPa nu=0.45 t/d=0.1 "
+                    f"cone=30deg mu_f=0.5, preload factor 0.2, seal tol {r['seal_tol_um']:.2g}um; {what}")
+        elif active_only is not None:
+            continue
+        else:
+            note = (f"FEM custom 3D half-model 27-node hex {r['mesh']} ({r['ndof']} dof), "
+                    f"tilted rigid plane, pull along cup axis, mu=0.2MPa nu=0.45 t/d=0.1 cone=30deg "
+                    f"mu_f=0.5 Vd=0.01Vcav, seal tol {r['seal_tol_um']:.2g}um, no leakage; {what}")
         cal.append(dict(diameter_mm=f"{r['d_mm']:g}", angle_deg=f"{r['theta_deg']:g}",
                         surface_radius_mm="", pulloff_n=f"{r['pulloff_n']:.4f}", notes=note))
     with open(csv_path, "w", newline="") as fh:
@@ -1321,7 +1471,8 @@ def collect(out, csv_path, primary_mesh="16x6x8"):
 def case_name(args, preload):
     tag = f"pf{args.preload_factor:g}" if args.preload is None else f"pre{args.preload:g}N"
     tol = "" if args.seal_tol is None else f"_tol{args.seal_tol:g}"
-    return f"d{args.d:g}_th{args.theta:g}_{tag}_m{args.ns}x{args.nt}x{args.nph}{tol}" + (args.tag or "")
+    act = "" if args.active_dp is None else f"_dp{args.active_dp:g}kPa"
+    return f"d{args.d:g}_th{args.theta:g}_{tag}_m{args.ns}x{args.nt}x{args.nph}{tol}{act}" + (args.tag or "")
 
 
 def main(argv=None):
@@ -1360,13 +1511,21 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true", help="check the cavity volume and exit")
     ap.add_argument("--collect", default=None, metavar="CSV",
                     help="collect all cases in --out into <out>/cases.csv and the calibration CSV, then exit")
+    ap.add_argument("--active-dp", type=float, default=None, metavar="KPA",
+                    help="ACTIVE vacuum: after sealing at the preload, ramp the cavity pressure to "
+                         "p_amb - dp at the held stalk position (pump), then pull at constant "
+                         "cavity pressure (default off = passive cup)")
+    ap.add_argument("--n-evac", type=int, default=6, help="load steps of the dp ramp (active only)")
+    ap.add_argument("--from-preload", default=None, metavar="CASE_DIR",
+                    help="start a NEW case from <CASE_DIR>/preload.npz (end of the press of a case "
+                         "that differs only in --seal-tol / --active-dp) instead of pressing again")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
         selftest(args)
         return 0
     if args.collect:
-        collect(args.out, args.collect)
+        collect(args.out, args.collect, active_only=args.active_dp)
         return 0
     preload = args.preload if args.preload is not None else \
         args.preload_factor * P_AMB * math.pi * args.d ** 2 / 4
@@ -1376,10 +1535,11 @@ def main(argv=None):
                        cone_deg=args.cone, mu_f=args.mu_f, ns=args.ns, nt=args.nt, nph=args.nph,
                        kpen=args.kpen, vd_frac=args.vd_frac, r_stalk_frac=args.stalk,
                        tol_rel=args.tol_rel, seal_tol=args.seal_tol,
-                       verbose=not args.quiet)
+                       verbose=not args.quiet,
+                       active_dp=None if args.active_dp is None else 1e-3 * args.active_dp)
     run = Runner(cup, preload, case_dir, n_press=args.n_press, n_pull=args.n_pull,
                  max_pull_factor=args.max_pull_factor, probe=args.probe,
-                 probe_max_factor=args.probe_max_factor)
+                 probe_max_factor=args.probe_max_factor, n_evac=args.n_evac)
     if os.path.exists(run.ck):
         if not args.resume:
             raise SystemExit(f"{run.ck} exists; use --resume (or delete the case directory)")
@@ -1389,6 +1549,16 @@ def main(argv=None):
             return 0
         run.log(f"== resume chunk {run.s['n_chunks'] + 1}: phase={run.s['phase']} "
                 f"delta={run.s['delta']:+.4f} steps={run.s['n_steps']}")
+    elif args.from_preload:
+        src = os.path.join(args.from_preload, "preload.npz")
+        run.load(src, from_preload=True)
+        if abs(run.s["preload_target"] - preload) > 1e-12 * max(preload, 1.0) or run.s["probe"] != args.probe:
+            raise SystemExit("preload snapshot has a different preload target / probe setting")
+        run.log(f"== new case {case_dir} from preload snapshot {src}: ndof={cup.ndof} "
+                f"preload={run.s['preload']:.4f} N (target {preload:.4f} N), "
+                f"press steps={run.s['n_steps']}, press runtime={run.s['runtime_s']:.0f} s")
+        run._end_press()
+        run.save()
     else:
         run.log(f"== new case {case_dir}: ndof={cup.ndof} free={len(cup.free)} "
                 f"elems={len(cup.E)} preload={preload:.4f} N solver="

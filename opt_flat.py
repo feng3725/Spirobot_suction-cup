@@ -39,6 +39,7 @@ from flat_grasp import plates, run_task
 from suckers import SuckerLayout, add_suckers, plan_cups
 
 ROBOT = "build/robot"
+BOUNDS = dict(k_max=0.20, p_max=1.5)
 REFERENCE = dict(size_ratio=0.15, size_exponent=1.0, lip_ratio=0.1, z_frac=0.5, max_link=8)
 
 
@@ -49,8 +50,8 @@ def layout_of(p: dict) -> SuckerLayout:
 
 
 def suggest(t: optuna.Trial) -> dict:
-    return dict(size_ratio=t.suggest_float("size_ratio", 0.05, 0.20),
-                size_exponent=t.suggest_float("size_exponent", 0.0, 1.5),
+    return dict(size_ratio=t.suggest_float("size_ratio", 0.05, BOUNDS["k_max"]),
+                size_exponent=t.suggest_float("size_exponent", 0.0, BOUNDS["p_max"]),
                 lip_ratio=t.suggest_float("lip_ratio", 0.02, 0.3, log=True),
                 z_frac=t.suggest_float("z_frac", 0.0, 1.0),
                 max_link=t.suggest_int("max_link", 2, 12))
@@ -109,7 +110,15 @@ def main() -> None:
     ap.add_argument("--validate-top", type=int, default=3)
     ap.add_argument("--no-validate", action="store_true")
     ap.add_argument("--wrap-check", action="store_true")
+    ap.add_argument("--robot-dir", default="build/robot")
+    ap.add_argument("--k-max", type=float, default=0.20)
+    ap.add_argument("--p-max", type=float, default=1.5)
+    ap.add_argument("--study-name", default="flat")
+    ap.add_argument("--enqueue", default=None, help="JSON dict of extra start params")
     args = ap.parse_args()
+    global ROBOT
+    ROBOT = args.robot_dir
+    BOUNDS.update(k_max=args.k_max, p_max=args.p_max)
     warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning)
     optuna.logging.set_verbosity(optuna.logging.WARNING)
 
@@ -118,11 +127,13 @@ def main() -> None:
     work.mkdir(parents=True, exist_ok=True)
     info = load_info(ROBOT + "/robot_info.json")
     train = plates(args.n_train, args.train_seed, info)
-    study = optuna.create_study(study_name="flat", storage=f"sqlite:///{(out / 'study.db').resolve()}",
+    study = optuna.create_study(study_name=args.study_name, storage=f"sqlite:///{(out / 'study.db').resolve()}",
                                 direction="maximize", load_if_exists=True,
                                 sampler=optuna.samplers.GPSampler(seed=0, n_startup_trials=10))
     if not study.trials:
         study.enqueue_trial(REFERENCE)
+        if args.enqueue:
+            study.enqueue_trial(json.loads(args.enqueue))
     done = sum(t.state.is_finished() for t in study.trials)
     t0 = time.time()
 
@@ -185,9 +196,15 @@ def main() -> None:
             from scenarios import sample
             from calibration import CupForceModel
             scen = sample(256, 1001, "test")
-            base = json.loads(Path("build/flush_femfull/results.json").read_text())["no_cups"]["scenarios"]
-            y0 = transform([x["pulloff_n"] for x in base], "log")
             cal = _a(CupForceModel.load(args.calibration))
+            if Path(ROBOT).resolve() == Path("build/robot").resolve():
+                base = json.loads(Path("build/flush_femfull/results.json").read_text())["no_cups"]["scenarios"]
+            else:  # other arm: simulate its own no-cup baseline
+                base = evaluate_many(pool, [dict(number="wrap_nocups", layout=None, robot_dir=ROBOT,
+                                                 work_dir=str(work), test=_a(RANDOM_TEST), scenarios=scen,
+                                                 calibration=cal, keep_xml=True, objective="log",
+                                                 success_n=1.0)])[0]["scenarios"]
+            y0 = transform([x["pulloff_n"] for x in base], "log")
             cands = {"best": layout_of(picks[0].params), "reference": layout_of(REFERENCE)}
             jobs = [dict(number=f"wrap_{k}", layout=_a(l), robot_dir=ROBOT, work_dir=str(work),
                          test=_a(RANDOM_TEST), scenarios=scen, calibration=cal, keep_xml=False,

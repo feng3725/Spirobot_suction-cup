@@ -1,0 +1,2 @@
+diameter_mm,angle_deg,surface_radius_mm,pulloff_n,notes
+8,0,,0.9495,"FEM custom axisymmetric P2 (JAX+SciPy), ACTIVE vacuum dp=40kPa (ideal pump, constant cavity pressure, no leakage), flat plane, mu=0.2MPa, nu=0.45, t/d=0.1, cone=30.0deg, mu_f=0.5, preload=1.05N, seal=outermost contact node, end=seal_lost"

@@ -333,6 +333,36 @@ Best layout, cup diameter / lip per link: L1 16.7/0.65 mm, L2 14.6/0.57, L3 12.7
 - Cups on links 9–12 add little (links 1–10, 1–11 and 1–12 are within 0.03 of each other), so links 1–10 is a practical choice if tubing is hard.
 - **Caveats:** three variables ended at their search bounds (k at the largest cup that fits, p = 1.5, z = 1), so the true optimum may lie slightly beyond (for example, cups larger than the link thickness would need a wider link). The cup force is the assumed active model, and the sawtooth comes from the simplified link geometry; real printed links will change the best lip and position, so test them physically.
 
+### Active cup from FEM, and a wider arm (2026-12-09)
+
+**Active vacuum FEM** (`fem/` `--active-dp`, pump holds 60 kPa below ambient, ideal pump, no leakage):
+- Flat, aligned: F0 = 0.0196·d² N (exact d² scaling; 8 mm 1.25 N, 42 % of dp·πd²/4). About half the earlier assumed 0.0377·d². dp 40 / 80 kPa at 8 mm: 0.95 / 1.56 N; μ 0.4 MPa: 1.56 N.
+- 3D tilt, d = 8 mm, 1 N preload: 0° 1.27 N, 15° 1.57 N, 30° and 45° no seal (the rim never closes a ring at 1 N preload; the coarse 20×4×8 mesh agrees).
+- Calibration `calibration/active/active_fem.json`: F0 from the FEM, angle factor 1 up to 15° (the 15° gain is capped), linear to 0 at 30°, curvature factor from the passive sphere FEM. The failure angle between 15° and 30° is not resolved.
+
+**Plates, standard arm, FEM active calibration** (validation on 192 unseen plates, paired vs the hand-set reference):
+
+| Layout | Picked | Mean pull-off | vs reference |
+|---|---|---|---|
+| previous best (k 0.20, p 1.5, lip 0.039, distal, links 1–11) | 0.89 | 4.17 N | +0.645 ± 0.071 |
+| new GP best #52 (k 0.187, p 1.5, lip 0.097, proximal, links 1–7) | 0.88 | 3.27 N | +0.332 ± 0.079 |
+| reference (k 0.15, p 1, lip 0.1, centre, links 1–8) | 0.84 | 2.38 N | 0 |
+
+The rerun GP (64 trials) did not rediscover the previous optimum, which is still the best design under the FEM calibration. The search space has two separate good regions (distal + small lip, proximal + larger lip).
+
+**Wider arm** (`build_robot.py --thickness-ratio 0.3`, link 1 is 25 mm thick instead of 17 mm; k up to 0.27, p up to 3; previous best enqueued as a start point):
+
+| Layout | Picked | Mean pull-off | vs reference (same arm) | Wrapping vs no cups (same arm) |
+|---|---|---|---|---|
+| **GP #41: k 0.27, p 1.92, lip 0.039, z 0.87, links 1–12** | 0.90 | **6.06 N** | +1.19 ± 0.10 | – |
+| GP #49: k 0.267, p 1.72, lip 0.038, z 0.73, links 1–12 | 0.89 | 5.98 N | +1.17 ± 0.10 | −0.037 ± 0.037 |
+| reference | 0.77 | 2.30 N | 0 | −0.032 ± 0.030 |
+
+- A 50 % thicker arm lets cups about 1.35× larger in diameter, which gives about 1.45× the mean pull-off of the best standard-arm design (6.0 vs 4.2 N).
+- The optimum moved from p 1.5 to about 1.7–1.9: cups shrink faster towards the tip, which keeps the large base cups.
+- k is again at its bound (the cup fills the link); more grip needs still wider links or two cups per link.
+- Cups do not change wrapping on the wider arm. How the thicker arm itself wraps compared with the standard arm was not checked here (an earlier 0.4 thickness arm wrapped better than the standard one).
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
