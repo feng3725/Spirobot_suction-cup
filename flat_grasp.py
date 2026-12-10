@@ -56,6 +56,11 @@ class FlatConfig:
     table_kp: float = 3000.0
     table_damping: float = 30.0
     table_mass_kg: float = 0.5
+    # Passive compliant wrist: the table may rotate about the joint axis (x)
+    # around a pivot behind the plate centre, with this stiffness (N*m/rad).
+    # 0 = rigid. Stands in for a compliant wrist on the real arm.
+    wrist_k: float = 0.0
+    wrist_range_deg: float = 15.0
 
 
 def face_y_fn(info):
@@ -138,6 +143,10 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
                            quat=" ".join(f"{v:.9g}" for v in spec["quat"]))
         ET.SubElement(tb, "joint", name="table_slide", type="slide", axis="0 1 0",
                       damping=f"{fc.table_damping:g}")
+        if fc.wrist_k > 0:
+            ET.SubElement(tb, "joint", name="table_wrist", type="hinge", axis="1 0 0",
+                          stiffness=f"{fc.wrist_k:g}", damping=f"{0.05 * fc.wrist_k:g}",
+                          range=f"{-math.radians(fc.wrist_range_deg):.6g} {math.radians(fc.wrist_range_deg):.6g}")
         hx = spec["size_mm"][0] * 5e-4 + 0.02
         hz = spec["size_mm"][2] * 5e-4 + 0.02
         ET.SubElement(tb, "geom", name="table_g", type="box", size=f"{hx:.6g} 0.005 {hz:.6g}",
@@ -248,3 +257,11 @@ def run_task(t: dict) -> dict:
     if cal is not None and cal not in _CACHE:
         _CACHE[cal] = CupForceModel.load(cal)
     return run_flat(t["xml"], info, t["scenario"], None if cal is None else _CACHE[cal])
+
+
+def tilted(sc: dict, delta_deg: float) -> dict:
+    """Copy of a plate scenario with plate and table rotated by delta about x."""
+    q = sc["object"]["quat"]
+    a = 2 * math.atan2(q[1], q[0]) + math.radians(delta_deg)
+    obj = {**sc["object"], "quat": [math.cos(a / 2), math.sin(a / 2), 0.0, 0.0]}
+    return {**sc, "object": obj}

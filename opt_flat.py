@@ -115,6 +115,8 @@ def main() -> None:
     ap.add_argument("--p-max", type=float, default=1.5)
     ap.add_argument("--study-name", default="flat")
     ap.add_argument("--enqueue", default=None, help="JSON dict of extra start params")
+    ap.add_argument("--sampler", choices=["gp", "cmaes"], default="gp")
+    ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     global ROBOT
     ROBOT = args.robot_dir
@@ -129,7 +131,10 @@ def main() -> None:
     train = plates(args.n_train, args.train_seed, info)
     study = optuna.create_study(study_name=args.study_name, storage=f"sqlite:///{(out / 'study.db').resolve()}",
                                 direction="maximize", load_if_exists=True,
-                                sampler=optuna.samplers.GPSampler(seed=0, n_startup_trials=10))
+                                sampler=(optuna.samplers.GPSampler(seed=args.seed, n_startup_trials=10)
+                                         if args.sampler == "gp" else
+                                         optuna.samplers.CmaEsSampler(seed=args.seed, x0={k: float(v) for k, v in REFERENCE.items()},
+                                                                      sigma0=0.3, popsize=args.batch, n_startup_trials=0)))
     if not study.trials:
         study.enqueue_trial(REFERENCE)
         if args.enqueue:

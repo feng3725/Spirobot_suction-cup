@@ -408,6 +408,42 @@ The wide arm is better only if the tendon force is raised in proportion to its s
 - Softer arm joints (stiffness 1.0 or 0.2 instead of 5) let the arm conform at +6° (0.08–0.14 picked) but lose more at 0° (0.60 / 0.40 picked).
 - **Implication:** the real arm needs an alignment strategy for plates (sensing or a passive alignment step), or a geometry with a flat, continuous contact band on the base links.
 
+### Global search with more seeds and CMA-ES (2026-12-10)
+
+`opt_flat.py --sampler {gp,cmaes} --seed N`, 64 trials each, FEM active calibration, standard arm (flat inner faces = cone2 0). All winners validated on the same 192 plates, paired against the earlier best (#40):
+
+| Run | Winner | Picked | Mean pull-off | vs #40 |
+|---|---|---|---|---|
+| GP seed 0 (earlier) | #40: k 0.20, p 1.5, lip 0.039, z 1.0, links 1–11 | 0.89 | 4.17 N | 0 |
+| CMA-ES seed 1 | #29: k 0.186, p 1.08, lip 0.062, z 0.48, links 1–10 | 0.91 | 4.07 N | +0.036 ± 0.045 |
+| CMA-ES seed 0 | #15: k 0.183, p 1.09, lip 0.065, z 0.41, links 1–11 | 0.90 | 3.99 N | −0.001 ± 0.039 |
+| CMA-ES seed 0 | #54: k 0.185, p 0.94, lip 0.030, z 0.90, links 1–9 | 0.87 | 3.83 N | −0.098 ± 0.041 |
+| GP seed 1 | #24: k 0.139, p 0.45, lip 0.096, z 0.20, links 1–8 | 0.89 | 3.04 N | −0.331 ± 0.045 |
+| GP, FEM calibration | #52 | 0.88 | 3.27 N | −0.313 ± 0.059 |
+
+- Nothing beats #40 by more than 1 SE. #40, CMA #29 and CMA #15 form one plateau (about 4.0–4.2 N): **large cups (k ≈ 0.18–0.20), p ≈ 1–1.5, small lip (0.04–0.065 d), links 1–10/11.** On this plateau, z (position along the face) and lip trade off: distal + 0.04 d, or centre + 0.06 d.
+- GP seeds land in different, worse regions; CMA-ES started at the reference reached the plateau in both seeds.
+
+### Alignment strategies for plates (`experiment_align.py`, best layout #40, 96 plates)
+
+Misalignment between plate and arm about the joint axis. Picked share / mean pull-off:
+
+| Error | rigid (earlier) | compliant wrist k 0.02 N·m/rad | retry with seal sensing | wrist 0.02 + retry |
+|---|---|---|---|---|
+| −9° | 0.23 / 0.18 N | 0.62 / 1.08 | 0.02 / 0.01 | **0.84 / 3.49** |
+| −6° | 0.58 / 0.58 | 0.81 / 3.15 | 0.73 / 3.41 | **0.94 / 3.87** |
+| −3° | 0.44 / 0.50 | 0.91 / 4.17 | 0.76 / 3.43 | 0.90 / 3.90 |
+| 0° | 0.91 / 4.24 | 0.72 / 3.75 | 0.86 / 3.61 | 0.77 / 3.67 |
+| +3° | 0.41 / 2.18 | 0.93 / 4.40 | 0.83 / 3.74 | 0.92 / 4.36 |
+| +6° | 0.01 / 0.02 | 0.71 / 2.87 | 0.90 / 4.36 | **0.91 / 4.36** |
+| +9° | 0.01 / 0.02 | 0.25 / 0.61 | 0.41 / 2.18 | **0.96 / 4.46** |
+
+- **Compliant wrist** (the plate/table may rotate about the joint axis, ±15°, stiffness 0.02 N·m/rad; stiffer wrists 0.1 and 0.5 help less): fixes ±3° completely, most of ±6°.
+- **Retry with seal sensing** (a vacuum pressure sensor counts sealed cups; if fewer than 3, retract and retry rotated by +3, −3, +6, −6°): helps on the + side, fails at −9° because the ±6° retry grid does not reach far enough.
+- **Wrist + retry** gives 0.77–0.96 picked from −9° to +9°, 2–4 attempts on average. Mean over the 7 errors: rigid 0.37 picked, wrist 0.71, retry 0.65, **wrist + retry 0.89**.
+- With the wrist, the aligned case gets worse (0.91 → 0.72–0.77): the free rotation lets the plate rock during the press. A wrist that locks once the cups have sealed, or a stiffer wrist with a larger range, may avoid this; not tested.
+- The wrist here is modelled on the table side (relative motion is the same); on the robot it would be a compliant mount at the arm base.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
