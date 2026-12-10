@@ -81,10 +81,14 @@ def taper_angle(info) -> float:
     return float(math.atan(-np.polyfit(zs, ys, 1)[0]))
 
 
-def plates(n: int, seed: int, info) -> list:
-    """Random plates and pull directions (world vectors)."""
+def plates(n: int, seed: int, info, tilt_err_deg: float = 0.0) -> list:
+    """Random plates and pull directions (world vectors).
+
+    tilt_err_deg: the plate (and table) is rotated this much more than the arm
+    taper about the joint axis, i.e. the arm meets the plate misaligned.
+    Positive = the plate's distal end leans towards the arm."""
     rng = np.random.default_rng(seed)
-    phi = taper_angle(info)
+    phi = taper_angle(info) + math.radians(tilt_err_deg)
     quat = [math.cos(phi / 2), math.sin(phi / 2), 0.0, 0.0]
     R = _rot(quat)
     out = []

@@ -28,6 +28,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arms", nargs="+", default=["build/robot", "build/robot_t30"])
     ap.add_argument("--frictions", type=float, nargs="+", default=[1.0, 0.3])
+    ap.add_argument("--wrap-ctrl", type=float, nargs="+", default=None,
+                    help="tendon ctrl per arm (x 50 N); default 0.6 for all")
     ap.add_argument("--n", type=int, default=256)
     ap.add_argument("--seed", type=int, default=1001)
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
@@ -39,10 +41,11 @@ def main() -> None:
 
     keys, jobs = [], []
     for mu in args.frictions:
-        for arm in args.arms:
+        for ai, arm in enumerate(args.arms):
+            u = RANDOM_TEST.wrap_ctrl if args.wrap_ctrl is None else args.wrap_ctrl[ai]
             keys.append((mu, arm))
             jobs.append(dict(number=f"aw_{len(jobs)}", layout=None, robot_dir=arm, work_dir=str(out),
-                             test=asdict(replace(RANDOM_TEST, arm_friction=mu)), scenarios=scen,
+                             test=asdict(replace(RANDOM_TEST, arm_friction=mu, wrap_ctrl=u)), scenarios=scen,
                              calibration=None, keep_xml=True, objective="log", success_n=1.0))
     with ProcessPoolExecutor(args.workers) as pool:
         res = dict(zip(keys, evaluate_many(pool, jobs)))

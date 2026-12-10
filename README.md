@@ -377,6 +377,37 @@ No cups, same 256 held-out wrapping scenarios, 30 N tendon, paired against the s
 - The wider arm wraps better at both frictions (about 5 SE), in every pull direction. It holds more objects because a thicker unit gives a wider contact band, so tilted objects slip off less easily.
 - **Caveat:** the simulated joint stiffness does not depend on unit thickness (the same `xml_generator.py` stiffness is used). A real printed arm that is 1.5× thicker has a stiffer elastic layer and needs more tendon force to curl the same way. Check the bending stiffness of a printed wide arm, or scale the tendon force, before relying on this.
 
+### Robustness checks (2026-12-10)
+
+**1. Real link geometry (cone cuts).** `tools_export_baselink.ts` exports the upstream base link with the web tool's OpenCascade (wasm; CadQuery needs libGL, which this sandbox lacks). Copy it to `Open-Spiral-Robots/web/` and run `npx tsx export_baselink.ts <thickness_ratio> out.stl [cone1] [cone2]`.
+- With the default cone2 = 15°, the inner side is not a flat face but a **sharp ridge** (y 30.3 → 28.3 mm on link 1, against a 41.9 mm flat face in the simplified link). The link has 39 % of the volume.
+- With cone2 = 0 the exported link is identical to the simplified one (same volume, 48 175 mm³), so all earlier results describe a **cone2 = 0** design.
+- Wrapping, no cups, arm μ 0.3, paired vs the simplified standard arm: real standard arm −0.32 ± 0.08, real wide arm −0.12 ± 0.07 (simplified wide arm +0.32 ± 0.06). The wide arm still beats the standard arm with real geometry.
+- Plates on real (ridged) standard links, best layout: picked 0.24, mean 1.04 N (vs 0.91 and 4.24 N on flat faces). **Cups need a flat inner face: use cone2 = 0, at least on the cup-carrying base links.** Whether cone2 is needed for clearance when the arm curls was not checked (the simulation does not show link-link interference).
+
+**2. Joint stiffness of the wide arm.** The elastic layer's bending stiffness scales roughly linearly with the extrusion thickness, so a 1.5× thicker arm is about 1.5× stiffer (joint stiffness 7.5 instead of 5). Wrapping, no cups, arm μ 0.3, paired vs the standard arm:
+
+| Arm | Tendon | Held | ≥ 1 N | Mean | vs standard |
+|---|---|---|---|---|---|
+| wide, same stiffness | 30 N | 174 | 0.60 | 2.49 N | +0.318 ± 0.059 |
+| wide, 1.5× stiffness | 30 N | 138 | 0.39 | 1.39 N | −0.142 ± 0.065 |
+| wide, 1.5× stiffness | 45 N | 170 | 0.65 | 2.92 N | +0.431 ± 0.063 |
+
+The wide arm is better only if the tendon force is raised in proportion to its stiffness (1.5× here).
+
+**3. Misalignment between arm and plate.** The table protocol had the plate aligned exactly with the arm taper. Rotating plate and table by ±3°/±6° about the joint axis (96 plates, FEM active calibration):
+
+| Tilt error | −6° | −3° | 0° | +3° | +6° |
+|---|---|---|---|---|---|
+| best layout: picked / mean | 0.58 / 0.55 N | 0.44 / 0.45 N | 0.91 / 4.24 N | 0.41 / 2.18 N | 0.01 / 0.02 N |
+| alt layout (proximal, lip 0.097) | 0.04 / 0.04 | 0.01 / 0.00 | 0.89 / 3.24 | 0.39 / 1.67 | 0.03 / 0.02 |
+| reference | 0.22 / 0.17 | 0.12 / 0.12 | 0.85 / 2.38 | 0.41 / 0.75 | 0.02 / 0.01 |
+
+- **Plate pick-up is very sensitive to alignment:** ±3° roughly halves success. The best (distal, small lip) layout is the most tolerant, and stays best at every angle.
+- Compliant cup necks (ball joint up to 10–20°, `SuckerLayout.neck_deg`) did not help; a soft neck hurt.
+- Softer arm joints (stiffness 1.0 or 0.2 instead of 5) let the arm conform at +6° (0.08–0.14 picked) but lose more at 0° (0.60 / 0.40 picked).
+- **Implication:** the real arm needs an alignment strategy for plates (sensing or a passive alignment step), or a geometry with a flat, continuous contact band on the base links.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.

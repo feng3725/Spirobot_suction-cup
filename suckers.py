@@ -67,6 +67,9 @@ class SuckerLayout:
     x_frac: float = 0.5           # rows=2: 0 = rows touch at the centre line,
                                   # 0.5 = rows at +-t/4 (old layout), 1 = at the face edges
     z_frac: float = 0.5           # along the face: 0 = proximal end, 0.5 = centre, 1 = distal end
+    neck_deg: float = 0.0         # >0: cup sits on a compliant neck (ball joint) that tilts up
+                                  # to neck_deg; stiffness = neck_k_nmm_per_rad * (d/10 mm)^3
+    neck_k_nmm_per_rad: float = 20.0
     max_link: int = 0             # only links 1..max_link get cups (0 = no limit); for active
                                   # cups this is where a vacuum tube still fits
 
@@ -157,6 +160,11 @@ def add_suckers(robot_xml: str | Path, info: RobotInfo, layout: SuckerLayout,
         lip = layout.lip_ratio * d
         x, y, z = c.pos_m
         body = ET.SubElement(link, "body", name=c.name, pos=f"{x:.9g} {y:.9g} {z:.9g}")
+        if layout.neck_deg > 0:
+            k = layout.neck_k_nmm_per_rad * 1e-3 * (c.diameter_mm / 10.0) ** 3   # N*m/rad
+            ET.SubElement(body, "joint", name=f"{c.name}_neck", type="ball",
+                          range=f"0 {math.radians(layout.neck_deg):.6g}", stiffness=f"{k:.6g}",
+                          damping=f"{0.02 * k:.6g}", armature=f"{1e-7 * (c.diameter_mm / 10) ** 5:.3g}")
         # visual + mass: flat disk standing on the face, axis along +y
         ET.SubElement(body, "geom", name=f"{c.name}_v", type="cylinder",
                       size=f"{d / 2:.9g} {lip / 2:.9g}", pos=f"0 {lip / 2:.9g} 0",

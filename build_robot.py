@@ -24,7 +24,7 @@ import struct
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent / "Open-Spiral-Robots"
@@ -67,6 +67,9 @@ class RobotInfo:
     face_z1: float
     site_points: Tuple[float, float, float, float]
     design: dict = field(default_factory=dict)
+    # Real (cone-cut) links have no flat inner face but a ridge from
+    # (face_z0, face_y) to (face_z1, face_y_end). None = flat face at face_y.
+    face_y_end: Optional[float] = None
 
 
 # ---------------------------------------------------------------- geometry
