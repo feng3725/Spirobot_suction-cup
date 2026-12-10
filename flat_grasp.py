@@ -61,6 +61,11 @@ class FlatConfig:
     # 0 = rigid. Stands in for a compliant wrist on the real arm.
     wrist_k: float = 0.0
     wrist_range_deg: float = 15.0
+    # Lock the wrist once this many cups touch the plate (0 = never). Locking
+    # = the wrist spring becomes lock_k and its rest angle the current angle,
+    # like a brake engaged when the vacuum sensor reports a seal.
+    lock_after_cups: int = 0
+    lock_k: float = 50.0
 
 
 def face_y_fn(info):
@@ -191,10 +196,19 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
         return seen
 
     step_no = [0]
+    wj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "table_wrist")
+    locked = [None]
 
     def step():
         if force_model is not None and step_no[0] % 10 == 0:
             derate()
+        if (wj >= 0 and fc.lock_after_cups > 0 and locked[0] is None and step_no[0] % 10 == 0
+                and len(cup_contacts()) >= fc.lock_after_cups):
+            qa = m.jnt_qposadr[wj]
+            m.qpos_spring[qa] = d.qpos[qa]
+            m.jnt_stiffness[wj] = fc.lock_k
+            m.dof_damping[m.jnt_dofadr[wj]] = 0.05 * fc.lock_k
+            locked[0] = step_no[0] * dt
         step_no[0] += 1
         mujoco.mj_step(m, d)
 
@@ -242,7 +256,7 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
         pull = f
     return {"id": sc["id"], "class": sc["class"], "picked": bool(picked), "pulloff_n": round(pull, 3),
             "moved_mm": round(moved, 2), "cups_pressed": cups_pressed, "cups_attached": cups_attached,
-            "press_force_n": round(press_force, 3), "weight_n": round(weight, 3),
+            "press_force_n": round(press_force, 3), "wrist_locked_s": locked[0], "weight_n": round(weight, 3),
             "cup_force_factor": None if factor is None else round(factor, 3)}
 
 

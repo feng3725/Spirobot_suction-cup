@@ -444,6 +444,26 @@ Misalignment between plate and arm about the joint axis. Picked share / mean pul
 - With the wrist, the aligned case gets worse (0.91 → 0.72–0.77): the free rotation lets the plate rock during the press. A wrist that locks once the cups have sealed, or a stiffer wrist with a larger range, may avoid this; not tested.
 - The wrist here is modelled on the table side (relative motion is the same); on the robot it would be a compliant mount at the arm base.
 
+### Wrist that locks once cups touch (`experiment_align_lock.py`, 2026-12-10)
+
+`FlatConfig.lock_after_cups = N`: when N cups touch the plate, the wrist spring becomes 50 N·m/rad with its rest angle at the current angle (a brake triggered by the vacuum sensor). Same 96 plates and errors as above, picked / mean pull-off:
+
+| Error | wrist (free) | wrist, lock at 1 cup | **wrist, lock at 2 cups** | free + retry | **lock at 2 + retry** |
+|---|---|---|---|---|---|
+| −9° | 0.62 / 1.08 | 0.54 / 0.50 | 0.62 / 1.08 | 0.84 / 3.49 | 0.84 / 3.51 |
+| −6° | 0.81 / 3.15 | 0.58 / 0.58 | 0.81 / 3.17 | 0.94 / 3.87 | 0.94 / 3.89 |
+| −3° | 0.91 / 4.17 | 0.47 / 0.61 | 0.94 / 4.27 | 0.90 / 3.90 | 0.93 / 4.01 |
+| 0° | 0.72 / 3.75 | 0.91 / 4.25 | **0.91 / 4.25** | 0.77 / 3.67 | **0.92 / 4.08** |
+| +3° | 0.93 / 4.40 | 0.57 / 2.83 | 0.95 / 4.46 | 0.92 / 4.36 | 0.95 / 4.41 |
+| +6° | 0.71 / 2.87 | 0.43 / 1.59 | 0.71 / 2.87 | 0.91 / 4.36 | 0.97 / 4.48 |
+| +9° | 0.25 / 0.61 | 0.22 / 0.51 | 0.25 / 0.61 | 0.96 / 4.46 | 0.98 / 4.51 |
+| mean picked | 0.71 | 0.53 | **0.74** | 0.89 | **0.93** |
+
+- The aligned-case loss came from plates that stayed on the cups but slid 5–7 mm while the free wrist rocked (more than the 5 mm "picked" limit). Locking stops that.
+- **Lock at 2 cups** recovers the aligned case fully (0.72 → 0.91, same as the rigid arm) and loses nothing at any other angle.
+- **Lock at 1 cup** locks too early, before the plate has turned into place, and is worse than no lock.
+- **Recommended plate strategy: compliant wrist (≈ 0.02 N·m/rad, ±15°) that locks when 2 cups report a seal, plus retry at +3, −3, +6, −6° if fewer than 3 cups seal.** 0.84–0.98 picked over −9…+9°, mean 0.93 (rigid arm 0.37), 1.9–4.2 attempts.
+
 ## Modelling decisions and what was verified
 
 - **Tendon sign.** In MuJoCo, positive tendon-actuator force lengthens the tendon. The upstream export (`ctrlrange -1 1, gear 50`) therefore pushes the cable for positive ctrl; this made the joints exceed their 30° limits, reaching 88°. `build_robot.py` uses `gear = -50, ctrlrange 0 1`, so ctrl = 1 means a 50 N pull.
