@@ -23,6 +23,19 @@ Phases:
    scenario direction; pull-off = extra force at 10 mm slip (0 if not picked)
 
 Cup forces are derated per contact (angle, curvature) as in pulloff_test.py.
+
+Optional realism switches (FlatConfig, all off by default so earlier results
+reproduce):
+- rim_check: a touching cup only seals if rays cast along its axis from
+  rim_points points on its rim all hit the plate (catches cups hanging over
+  a plate edge).
+- network: a vacuum.VacuumNetwork. Cups that have not sealed leak through
+  their restrictor into the shared manifold; every sealed cup's force is
+  scaled by the cup force at the resulting manifold vacuum.
+- arm_gravity: the links and cups get their weight along the plate normal
+  (the arm lies horizontally above the table).
+"cups_sealed" counts touching cups that hold a non-zero force; the wrist lock
+uses it (a vacuum sensor sees seals, not contacts).
 """
 from __future__ import annotations
 
@@ -38,6 +51,9 @@ from calibration import CupForceModel
 from optimize import RANDOM_TEST
 from pulloff_test import make_scene
 from scene_objects import _rot
+from vacuum import VacuumNetwork, force_ratio
+
+OBJECT_GROUP = 4   # geom group of the plate, used to restrict rim rays
 
 TABLE_BIT = 4
 BASE_TEST = replace(RANDOM_TEST, wrap_ctrl=0.0, arm_friction=0.3, max_force=20.0)
@@ -66,6 +82,25 @@ class FlatConfig:
     # like a brake engaged when the vacuum sensor reports a seal.
     lock_after_cups: int = 0
     lock_k: float = 50.0
+    rim_check: bool = False
+    rim_points: int = 12
+    network: VacuumNetwork | dict | None = None
+    arm_gravity: bool = False
+    # Measure "picked" (lift) and slip (pull) relative to the cups that had
+    # sealed, instead of in the world frame. In the world frame, bending of
+    # the soft arm under the plate weight or the pull counts as slip.
+    relative: bool = False
+    # Constant pull on tendon 2 (the side away from the plate), in newtons, to
+    # bend the arm back against its own sag. 0 = both tendons slack.
+    counter_tendon_n: float = 0.0
+    # The arm base is fixed, so the ground plane is not needed. With it, a
+    # plate pulled down along the arm can come to rest on the ground and look
+    # held. True keeps it (earlier runs).
+    keep_ground: bool = True
+
+    def __post_init__(self):
+        if isinstance(self.network, dict):
+            self.network = VacuumNetwork(**self.network)
 
 
 def face_y_fn(info):
@@ -138,10 +173,14 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
 
     def extra(root, pos):
         for g in root.iter("geom"):
+            if g.get("name") == "ground" and not fc.keep_ground:
+                g.set("contype", "0")
+                g.set("conaffinity", "0")
             if (g.get("name") or "").startswith("object_g"):
                 c = int(g.get("contype")) | TABLE_BIT
                 g.set("contype", str(c))
                 g.set("conaffinity", str(c))
+                g.set("group", str(OBJECT_GROUP))
         tpos = np.asarray(pos) + n * (T / 2 + 0.005)
         tb = ET.SubElement(root.find("worldbody"), "body", name="table",
                            pos=" ".join(f"{v:.9g}" for v in tpos),
@@ -185,15 +224,66 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
                 out.setdefault(c.geom1, c)
         return out
 
+    cup_body = {g: m.geom_bodyid[g] for g in cup_geoms}
+    cup_lip = {}
+    for g in cup_geoms:
+        vis = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM,
+                                mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g)[:-2] + "_v")
+        cup_lip[g] = 2 * float(m.geom_size[vis, 1]) if vis >= 0 else 0.0
+    gmask = np.zeros(6, dtype=np.uint8)
+    gmask[OBJECT_GROUP] = 1
+    gid = np.zeros(1, dtype=np.int32)
+    state = {"n": 0, "dp": None, "seen": {}}
+
+    def anchor(bodies) -> np.ndarray:
+        """Plate position relative to the mean position of the given cup bodies."""
+        if not bodies:
+            return d.xpos[obj].copy()
+        return d.xpos[obj] - np.mean([d.xpos[b] for b in bodies], axis=0)
+
+    def rim_on_object(g) -> bool:
+        b = cup_body[g]
+        Rb = d.xmat[b].reshape(3, 3)
+        ax, e1, e2 = Rb[:, 1].copy(), Rb[:, 0], Rb[:, 2]
+        r = cup_d[g] * 5e-4
+        reach = 0.002 + cup_lip[g] + r * math.tan(math.radians(30)) + 0.0005
+        for k in range(fc.rim_points):
+            phi = 2 * math.pi * k / fc.rim_points
+            p = d.xpos[b] + r * (math.cos(phi) * e1 + math.sin(phi) * e2) - 0.002 * ax
+            dist = mujoco.mj_ray(m, d, p, ax, gmask, 1, -1, gid)
+            if not 0 <= dist <= reach:
+                return False
+        return True
+
     def derate():
         seen = {}
         for g, c in cup_contacts().items():
-            axis = d.xmat[m.geom_bodyid[g]].reshape(3, 3)[:, 1]
+            axis = d.xmat[cup_body[g]].reshape(3, 3)[:, 1]
             theta = math.degrees(math.acos(min(1.0, abs(float(axis @ c.frame[:3])))))
-            seen[g] = float(force_model.force(cup_d[g], theta, 0.0))  # plates are flat
+            f = float(force_model.force(cup_d[g], theta, 0.0))  # plates are flat
+            if f > 0 and fc.rim_check and not rim_on_object(g):
+                f = 0.0
+            seen[g] = f
+        n_sealed = sum(1 for f in seen.values() if f > 0)
+        ratio = 1.0
+        if fc.network is not None:
+            dp = fc.network.manifold_dp(len(cup_geoms) - n_sealed, n_sealed)
+            ratio = force_ratio(dp)          # calibration is at 60 kPa
+            state["dp"] = dp
+        state["n"] = n_sealed
+        state["seen"] = seen
         for g in cup_geoms:
-            m.geom_adhesion[g] = seen.get(g, force_model.f0(cup_d[g]))
+            m.geom_adhesion[g] = seen.get(g, force_model.f0(cup_d[g])) * ratio
         return seen
+
+    if fc.counter_tendon_n > 0:
+        a2 = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, "act2")
+        d.ctrl[a2] = fc.counter_tendon_n / abs(float(m.actuator_gear[a2, 0]))
+    if fc.arm_gravity:
+        for b in range(1, m.nbody):
+            nm = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or ""
+            if nm.startswith("link") or nm.startswith("cup"):
+                d.xfrc_applied[b, :3] = m.body_mass[b] * fc.g * n
 
     step_no = [0]
     wj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "table_wrist")
@@ -203,7 +293,7 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
         if force_model is not None and step_no[0] % 10 == 0:
             derate()
         if (wj >= 0 and fc.lock_after_cups > 0 and locked[0] is None and step_no[0] % 10 == 0
-                and len(cup_contacts()) >= fc.lock_after_cups):
+                and state["n"] >= fc.lock_after_cups):
             qa = m.jnt_qposadr[wj]
             m.qpos_spring[qa] = d.qpos[qa]
             m.jnt_stiffness[wj] = fc.lock_k
@@ -224,8 +314,11 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
     for _ in range(int(fc.press_hold_s / dt)):
         step()
     cups_pressed = len(cup_contacts())
+    cups_sealed, dp_press = state["n"], state["dp"]   # from the last derate (<= 2 ms old)
     press_force = -float(d.actuator_force[tact]) - weight
     p_press = d.xpos[obj].copy()
+    b_press = [cup_body[g] for g, f in state["seen"].items() if f > 0]
+    a_press = anchor(b_press)
     c0 = float(d.ctrl[tact])
     k_re = int((dist + fc.retract_mm * 1e-3) / v / dt)
     for k in range(k_re):
@@ -234,16 +327,21 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
     for _ in range(int(fc.lift_hold_s / dt)):
         step()
     moved = 1e3 * float(np.linalg.norm(d.xpos[obj] - p_press))
-    picked = moved < fc.attach_tol_mm
+    moved_rel = 1e3 * float(np.linalg.norm(anchor(b_press) - a_press))
+    picked = (moved_rel if fc.relative else moved) < fc.attach_tol_mm
     held = derate() if force_model is not None else {}
     cups_attached = len(cup_contacts())
+    cups_sealed_lift, dp_lift = state["n"], state["dp"]
     factor = (float(np.mean([held[g] / force_model.f0(cup_d[g]) for g in held]))
               if held else None)
 
     pull = 0.0
+    arm_defl = 0.0
     if picked:
         u = np.asarray(sc["direction"], float)
-        p0 = d.xpos[obj].copy()
+        b_pull = [cup_body[g] for g, f in held.items() if f > 0] if fc.relative else []
+        p0 = anchor(b_pull)
+        w0 = d.xpos[obj].copy()
         f = 0.0
         while f < cfg.max_force:
             f += cfg.force_rate * dt
@@ -251,12 +349,18 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
             step()
             if not np.all(np.isfinite(d.qpos)):
                 raise RuntimeError("simulation diverged")
-            if 1e3 * np.linalg.norm(d.xpos[obj] - p0) > cfg.slip_mm:
+            if 1e3 * np.linalg.norm(anchor(b_pull) - p0) > cfg.slip_mm:
                 break
         pull = f
+        arm_defl = 1e3 * float(np.linalg.norm(d.xpos[obj] - w0))
     return {"id": sc["id"], "class": sc["class"], "picked": bool(picked), "pulloff_n": round(pull, 3),
-            "moved_mm": round(moved, 2), "cups_pressed": cups_pressed, "cups_attached": cups_attached,
+            "moved_mm": round(moved, 2), "moved_rel_mm": round(moved_rel, 2),
+            "plate_travel_at_slip_mm": round(arm_defl, 2),
+            "cups_pressed": cups_pressed, "cups_attached": cups_attached,
             "press_force_n": round(press_force, 3), "wrist_locked_s": locked[0], "weight_n": round(weight, 3),
+            "cups_sealed": cups_sealed, "cups_sealed_lift": cups_sealed_lift,
+            "dp_press_kpa": None if dp_press is None else round(dp_press, 2),
+            "dp_lift_kpa": None if dp_lift is None else round(dp_lift, 2),
             "cup_force_factor": None if factor is None else round(factor, 3)}
 
 
@@ -273,9 +377,18 @@ def run_task(t: dict) -> dict:
     return run_flat(t["xml"], info, t["scenario"], None if cal is None else _CACHE[cal])
 
 
-def tilted(sc: dict, delta_deg: float) -> dict:
-    """Copy of a plate scenario with plate and table rotated by delta about x."""
+def tilted(sc: dict, delta_deg: float, rotate_direction: bool = True) -> dict:
+    """Copy of a plate scenario with plate and table rotated by delta about x.
+
+    The pull direction is defined relative to the plate (normal / along the
+    arm / random), so it is rotated with the plate. rotate_direction=False
+    reproduces the earlier runs, which left it fixed in the world."""
     q = sc["object"]["quat"]
     a = 2 * math.atan2(q[1], q[0]) + math.radians(delta_deg)
     obj = {**sc["object"], "quat": [math.cos(a / 2), math.sin(a / 2), 0.0, 0.0]}
-    return {**sc, "object": obj}
+    out = {**sc, "object": obj}
+    if rotate_direction:
+        c, s = math.cos(math.radians(delta_deg)), math.sin(math.radians(delta_deg))
+        u = sc["direction"]
+        out["direction"] = [u[0], c * u[1] - s * u[2], s * u[1] + c * u[2]]
+    return out

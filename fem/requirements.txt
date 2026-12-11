@@ -1,0 +1,6 @@
+jax==0.10.2
+jaxlib==0.10.2
+mkl==2026.2.2
+numpy==2.4.6
+pypardiso==0.4.7
+scipy==1.17.1

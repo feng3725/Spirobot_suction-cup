@@ -1,0 +1,50 @@
+{
+  "a": 0.0063319722243923605,
+  "n": 2.0,
+  "angle_deg": [
+    0.0,
+    15.0,
+    30.0
+  ],
+  "angle_factor": [
+    1.0,
+    1.0,
+    0.0
+  ],
+  "curv_x": [
+    0.0,
+    0.0008,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.549998,
+    0.600002,
+    0.8,
+    1.0,
+    1.199999,
+    1.6,
+    2.0
+  ],
+  "curv_factor": [
+    1.0,
+    1.0,
+    1.0,
+    0.9894476874719352,
+    0.9748821284238887,
+    0.9748821284238887,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.5792546026044005
+  ],
+  "source": "Active vacuum FEM (dp 60 kPa, ideal pump, no leakage): F0 from axisym FEM d-sweep; angle factor from 3D FEM (0 deg 1.27 N, 15 deg 1.57 N capped at 1.0, 30 and 45 deg no seal at 1 N preload); curvature factor from passive sphere FEM. Not measured.; F0 x 0.3233 (same literature scaling as the passive cup)",
+  "report": {
+    "warnings": [
+      "FEM only; failure angle between 15 and 30 deg unknown (linear in between)"
+    ]
+  }
+}

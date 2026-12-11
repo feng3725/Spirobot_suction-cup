@@ -1,0 +1,50 @@
+{
+  "a": 0.019585438368055555,
+  "n": 2.0,
+  "angle_deg": [
+    0.0,
+    15.0,
+    20.0
+  ],
+  "angle_factor": [
+    1.0,
+    1.0,
+    0.0
+  ],
+  "curv_x": [
+    0.0,
+    0.0008,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.549998,
+    0.600002,
+    0.8,
+    1.0,
+    1.199999,
+    1.6,
+    2.0
+  ],
+  "curv_factor": [
+    1.0,
+    1.0,
+    1.0,
+    0.9894476874719352,
+    0.9748821284238887,
+    0.9748821284238887,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.579366861248316,
+    0.5792546026044005
+  ],
+  "source": "Active vacuum FEM (dp 60 kPa, ideal pump, no leakage): F0 from axisym FEM; angle factor from 3D FEM, d = 8 mm: seals with F >= F(0 deg) at 10 and 15 deg (preload 0.53 and 1.0 N), no seal at 20 deg (1.0 N); linear 15-20 deg. Flat seal unaffected by preload 0.1-1 N. Not measured.",
+  "report": {
+    "warnings": [
+      "FEM only; F above F(0 deg) at 10-15 deg capped at 1.0"
+    ]
+  }
+}

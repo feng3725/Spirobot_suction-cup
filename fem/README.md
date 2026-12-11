@@ -321,3 +321,30 @@ $P suction_cup_3d.py --out results/tilt3d --collect fem_tilt3d_sweep.csv   # reb
   - `results/tilt3d/<case>/`: `status.json` (live), `summary.json` (when finished), `trace.csv`, `run.log`, and `checkpoint.npz`. The trace has the force, lateral force, cavity pressure, volume, ring flags, seal radius range, and the contact and suction z forces. The checkpoint holds U, the friction anchors, the committed positions, the predictor, U at the peak, and the JSON state with the history.
   - `results/tilt3d/cases.csv`: all cases.
   - `results/tilt3d/axisym_coarse/`: the axisymmetric mesh study.
+
+## Active cup at low preload and the failure angle (2026-12-10)
+
+In the plate grasps each cup is pressed with only about 0.2–1.3 N, below the
+1 N preload used for the 8 mm cup above (preload factor 0.2), so the active
+cup was rerun at lower preload. Cases are queued and resumed by
+`run_cases.py lowpre` (chunks of at most 21 minutes). d = 8 mm, dp 60 kPa,
+production mesh (3D: 16×6×8).
+
+| Case | Preload | Pull-off | End |
+|---|---|---|---|
+| flat (axisym), factor 0.2 | 1.05 N | 1.253 N | seal_lost |
+| flat (axisym), factor 0.1 | 0.53 N | 1.240 N | seal_lost |
+| flat (axisym), factor 0.05 | 0.27 N | 1.231 N | seal_lost |
+| flat (axisym), factor 0.02 | 0.11 N | 1.240 N | seal_lost |
+| 3D 0°, factor 0.2 | 1.05 N | 1.266 N | seal_lost |
+| 3D 10°, factor 0.1 | 0.53 N | 1.693 N | seal_lost |
+| 3D 15°, factor 0.2 | 1.03 N | 1.575 N | seal_lost |
+| 3D 15°, factor 0.1 | 0.53 N | ≥ 1.842 N | no_convergence (lower bound) |
+| 3D 20°, factor 0.2 | 1.05 N | 0 | no_seal |
+| 3D 30° / 45°, factor 0.2 | 1.05 N | 0 | no_seal |
+
+- **Preload does not limit the active cup in this model.** On a flat surface the pull-off is the same from 0.11 N to 1.05 N preload, and at 10–15° half the preload still seals.
+- **The failure angle lies between 15° and 20°.** At 20° the rim does not close a ring at 1 N preload. A 25° case was started and dropped once 20° had failed.
+- At 10–15° the force is higher than at 0°. The tilted rim seals on a larger area at the low side; this is not a robust effect to design on, so the calibration caps the angle factor at 1.0.
+- Calibration `calibration/active/active_fem_v2.json`: angle factor 1.0 up to 15°, linear to 0 at 20°. It replaces `active_fem.json` (which went linearly from 15° to 0 at 30°) in the final test.
+- Still not modelled: leakage through surface roughness, and preload below 0.1 N.

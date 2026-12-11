@@ -102,6 +102,14 @@ def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | No
     add_object(root, obj, (x, y, z), contype=1 | CUP_GROUP_BIT)
     if extra is not None:
         extra(root, (x, y, z))
+    if cfg.gravity != 0:
+        # With gravity a dropped object would land on the ground plane and be
+        # counted as held (the arm base stands on it). The fixed base does not
+        # need the ground, so remove it from collisions.
+        for g in root.iter("geom"):
+            if g.get("name") == "ground":
+                g.set("contype", "0")
+                g.set("conaffinity", "0")
     m = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
     if cfg.contact_timeconst < 2 * cfg.timestep:
         raise ValueError("contact_timeconst must be >= 2 * timestep")
