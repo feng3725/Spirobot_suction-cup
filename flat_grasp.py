@@ -368,13 +368,19 @@ _CACHE: dict = {}
 
 
 def run_task(t: dict) -> dict:
-    """Worker entry: t = dict(xml, robot_dir, scenario, calibration path or None)."""
+    """Worker entry: t = dict(xml, robot_dir, scenario, calibration path or None).
+
+    Optional keys: fc (FlatConfig fields), test (TestConfig fields that override
+    BASE_TEST), err (misalignment in degrees, applied with tilted())."""
     from build_robot import load_info
     info = load_info(t["robot_dir"] + "/robot_info.json")
     cal = t.get("calibration")
     if cal is not None and cal not in _CACHE:
         _CACHE[cal] = CupForceModel.load(cal)
-    return run_flat(t["xml"], info, t["scenario"], None if cal is None else _CACHE[cal])
+    sc = tilted(t["scenario"], t["err"]) if t.get("err") else t["scenario"]
+    test = replace(BASE_TEST, **t["test"]) if t.get("test") else BASE_TEST
+    fc = FlatConfig(**t["fc"]) if t.get("fc") else FlatConfig()
+    return run_flat(t["xml"], info, sc, None if cal is None else _CACHE[cal], test=test, fc=fc)
 
 
 def tilted(sc: dict, delta_deg: float, rotate_direction: bool = True) -> dict:

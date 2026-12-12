@@ -1,0 +1,41 @@
+{
+ "std": {
+  "arm": "standard two-cable SpiRob (unit thickness 0.2 x base width)",
+  "robot": "build/robot",
+  "build": "python build_robot.py --out build/robot",
+  "source": "plate optimisation (opt_flat.py, GP seed 0, trial 40, idealised model); best in the multi-seed GP/CMA-ES search; final test 2026-12-10; re-optimisation under the final conditions (study final_std, 56 trials) found nothing better (best rival -0.040 +- 0.048)",
+  "params": {
+   "size_ratio": 0.2,
+   "size_exponent": 1.5,
+   "lip_ratio": 0.038730235306111985,
+   "z_frac": 1.0,
+   "max_link": 11
+  }
+ },
+ "wide": {
+  "arm": "wider arm (unit thickness 0.3 x base width, 1.5x joint stiffness)",
+  "robot": "build/robot_t30_k15",
+  "build": "python build_robot.py --out build/robot_t30_k15 --thickness-ratio 0.3 --joint-stiffness 7.5 --joint-damping 0.3",
+  "source": "plate optimisation on the wider arm (opt_flat.py study flat_t30, trial 41); final test 2026-12-10",
+  "params": {
+   "size_ratio": 0.27,
+   "size_exponent": 1.9227955785030133,
+   "lip_ratio": 0.0389414440507942,
+   "z_frac": 0.8666131645903793,
+   "max_link": 12
+  }
+ },
+ "wide_v2": {
+  "arm": "wider arm (unit thickness 0.3 x base width, 1.5x joint stiffness)",
+  "robot": "build/robot_t30_k15",
+  "build": "python build_robot.py --out build/robot_t30_k15 --thickness-ratio 0.3 --joint-stiffness 7.5 --joint-damping 0.3",
+  "source": "re-optimised under the final modelling conditions (opt_flat.py --final, study final_wide, trial 51); beat #41 on 192 development plates by +0.264 +- 0.039 (log pull-off, paired)",
+  "params": {
+   "size_ratio": 0.27,
+   "size_exponent": 1.5318639477446672,
+   "lip_ratio": 0.03641517005822525,
+   "z_frac": 1.0,
+   "max_link": 12
+  }
+ }
+}

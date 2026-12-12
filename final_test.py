@@ -61,14 +61,23 @@ def make_calibration() -> None:
 
 
 def layouts():
+    """std = #40 and wide = #41 (the designs of the 2026-12-10 final test); any
+    further entry in layouts/recommended.json (e.g. std_v2) is added, on the
+    standard or wider torsion arm according to its name."""
     best = json.loads(Path("build/opt_flat_search/candidates.json").read_text())["old #40 (GP s0)"]
     wide = optuna.load_study(study_name="flat_t30", storage="sqlite:///build/opt_flat_t30/study.db").trials[41].params
-    return {"std": (STD, best), "wide": (WIDE, wide)}
+    out = {"std": (STD, best), "wide": (WIDE, wide)}
+    rec = Path("layouts/recommended.json")
+    if rec.exists():
+        for k, v in json.loads(rec.read_text()).items():
+            if k not in out:
+                out[k] = (WIDE if k.startswith("wide") else STD, v["params"])
+    return out
 
 
 def xml_for(arm: str) -> str:
     robot, params = layouts()[arm]
-    out = f"{robot}/final_cups.xml"
+    out = f"{robot}/final_cups_{arm}.xml"
     add_suckers(f"{robot}/robot.xml", load_info(f"{robot}/robot_info.json"), layout_of(params), out)
     return out
 
@@ -151,7 +160,7 @@ def part_plates(pool, arm, errors, counter, baseline: bool):
 
 def merged(arm):
     res = {"strategy": {}}
-    for p in sorted(OUT.glob(f"plates_{arm}_*.json")):
+    for p in sorted(OUT.glob(f"plates_{arm}_[+-]*.json")):
         r = json.loads(p.read_text())
         res["strategy"].update(r["strategy"])
         res.update({k: v for k, v in r.items() if k != "strategy"})
@@ -172,6 +181,74 @@ def report_plates(arm, res):
             s = d[need]
             print(f"    {float(e):+3.0f} deg: {s['picked']:.2f} / {s['held1']:.2f} / {s['mean_f']:.2f} N / "
                   f"{s['attempts']:.2f}   (picked if slip < 3 / 10 mm: {s['picked_3mm']:.2f} / {s['picked_10mm']:.2f})")
+
+
+def wrap_case(name: str):
+    """'<layout>_nocups' or '<layout>_cups' -> (robot dir, tendon ctrl, layout key or None)."""
+    key, kind = name.rsplit("_", 1)
+    if kind not in ("cups", "nocups"):
+        raise ValueError(f"wrap case {name!r}: use <layout>_cups or <layout>_nocups")
+    wide = key.startswith("wide")
+    return (WIDE if wide else STD), (0.9 if wide else 0.6), (None if kind == "nocups" else key)
+
+
+def part_wrap_cached(pool, cases, dt: float, n: int = 256):
+    """Wrapping in the final conditions at timestep dt. Every case is cached in
+    build/final/wrap_cache, so the cases can be run over several calls; the
+    report covers every cached case at this dt."""
+    cdir = OUT / "wrap_cache"
+    cdir.mkdir(exist_ok=True)
+    path = lambda c: cdir / f"{c}_dt{dt:g}_n{n}.json"  # noqa: E731
+    todo = [c for c in cases if not path(c).exists()]
+    if todo:
+        scen = sample(n, SEED, "test")
+        cal = asdict(CupForceModel.load(CAL))
+        lay = layouts()
+        jobs = []
+        for c in todo:
+            robot, u, key = wrap_case(c)
+            t = replace(RANDOM_TEST, arm_friction=TPU_MU, gravity=9.81, timestep=dt, wrap_ctrl=u)
+            jobs.append(dict(number=f"final_wrap_{c}", layout=None if key is None else asdict(layout_of(lay[key][1])),
+                             robot_dir=robot, work_dir=str(OUT), test=asdict(t), scenarios=scen,
+                             calibration=None if key is None else cal, keep_xml=key is None,
+                             objective="log", success_n=1.0))
+        for c, r in zip(todo, evaluate_many(pool, jobs)):
+            path(c).write_text(json.dumps(r["scenarios"]))
+    report_wrap_cached(dt, n)
+
+
+def report_wrap_cached(dt: float, n: int = 256):
+    cdir = OUT / "wrap_cache"
+    res = {p.name.split(f"_dt{dt:g}_")[0]: json.loads(p.read_text())
+           for p in sorted(cdir.glob(f"*_dt{dt:g}_n{n}.json"))}
+    if not res:
+        return
+    F = {c: np.array([x["pulloff_n"] for x in s]) for c, s in res.items()}
+    y = {c: transform(f, "log") for c, f in F.items()}
+    se = lambda v: v.std(ddof=1) / math.sqrt(len(v))  # noqa: E731
+    order = sorted(res, key=lambda c: (c.startswith("wide"), c.rsplit("_", 1)[0], c.endswith("_cups")))
+    print(f"\nwrapping, {n} new scenarios (seed {SEED}), gravity, torsion 1.4x, arm friction {TPU_MU}, "
+          f"timestep {dt * 1e3:g} ms")
+    print(f"  {'case':<16} {'held':>7} {'>=1N':>5} {'mean F':>7}   paired (log pull-off)")
+    out = {}
+    for c in order:
+        held = sum(x["link_contacts"] > 0 for x in res[c])
+        key, kind = c.rsplit("_", 1)
+        arm = "wide" if key.startswith("wide") else "std"
+        notes = []
+        base = f"{arm}_nocups"
+        if kind == "cups" and base in y:
+            d = y[c] - y[base]
+            notes.append(f"vs {base} {d.mean():+.3f} +- {se(d):.3f}")
+        if c == "wide_nocups" and "std_nocups" in y:
+            d = y[c] - y["std_nocups"]
+            notes.append(f"vs std_nocups {d.mean():+.3f} +- {se(d):.3f}")
+        if kind == "cups" and key != arm and f"{arm}_cups" in y:
+            d = y[c] - y[f"{arm}_cups"]
+            notes.append(f"vs {arm}_cups {d.mean():+.3f} +- {se(d):.3f}")
+        out[c] = dict(held=held, success=float((F[c] >= 1).mean()), mean_f=float(F[c].mean()), paired=notes)
+        print(f"  {c:<16} {held:>3}/{n} {(F[c] >= 1).mean():>5.2f} {F[c].mean():>7.2f}   " + ";  ".join(notes))
+    (OUT / f"wrap_dt{dt:g}.json").write_text(json.dumps(out, indent=1))
 
 
 def part_wrap(pool):
@@ -210,18 +287,25 @@ def part_wrap(pool):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("part", choices=["dev_wide", "plates_std", "plates_wide", "wrap", "report"])
+    ap.add_argument("part", choices=["dev_wide", "plates_std", "plates_wide", "plates", "wrap", "wrap_cached",
+                                     "report"])
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--errors", type=int, nargs="+", default=None)
     ap.add_argument("--baseline", action="store_true", help="also run no-cups and rigid single try at 0 deg")
+    ap.add_argument("--arm", default="std", help="plates: layout key (std, wide, std_v2, ...)")
+    ap.add_argument("--cases", nargs="*", default=[], help="wrap_cached: e.g. std_nocups std_cups std_v2_cups")
+    ap.add_argument("--wrap-dt", type=float, default=5e-5, help="wrap_cached: timestep (s)")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if not Path(CAL).exists():
         make_calibration()
     if args.part == "report":
-        for arm in ("std", "wide"):
-            if list(OUT.glob(f"plates_{arm}_*.json")):
+        for arm in layouts():
+            if list(OUT.glob(f"plates_{arm}_[+-]*.json")):
                 report_plates(arm, merged(arm))
+        for dt in sorted({float(p.name.split("_dt")[1].split("_n")[0])
+                          for p in (OUT / "wrap_cache").glob("*.json")} if (OUT / "wrap_cache").exists() else []):
+            report_wrap_cached(dt)
         return
     with ProcessPoolExecutor(args.workers) as pool:
         if args.part == "dev_wide":
@@ -231,6 +315,11 @@ def main() -> None:
         elif args.part == "plates_wide":
             c = json.loads((OUT / "dev_wide.json").read_text())["chosen"]
             part_plates(pool, "wide", args.errors or [-6, 0, 6], c, args.baseline)
+        elif args.part == "plates":
+            c = 3.0 if not args.arm.startswith("wide") else json.loads((OUT / "dev_wide.json").read_text())["chosen"]
+            part_plates(pool, args.arm, args.errors or [-6, -3, 0, 3, 6], c, args.baseline)
+        elif args.part == "wrap_cached":
+            part_wrap_cached(pool, args.cases, args.wrap_dt)
         else:
             part_wrap(pool)
 

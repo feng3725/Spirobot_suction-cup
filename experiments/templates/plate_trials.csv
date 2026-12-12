@@ -1,0 +1,1 @@
+trial_id,arm_id,layout,plate_id,length_mm,width_mm,thickness_mm,mass_g,material,center_from_base_mm,misalign_deg,strategy,attempt,rotation_deg,press_n,flow_lpm,cups_sealed,manifold_kpa,wrist_locked,picked,slip_mm,pull_dir,pulloff_n,notes

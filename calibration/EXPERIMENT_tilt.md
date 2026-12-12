@@ -1,3 +1,5 @@
+> **Superseded (2026-12-11).** This plan is for the passive cups, which the simulation dropped from the design. The protocol for the active-cup design (arm stiffness, active cup calibration, plate validation) is `experiments/README.md`; its section B3 is the tilt test for active cups.
+
 # Single-cup tilt experiment
 
 **Goal:** measure how the pull-off force of one passive cup falls with the

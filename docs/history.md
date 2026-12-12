@@ -498,3 +498,84 @@ Misalignment between plate and arm about the joint axis. Picked share / mean pul
   - Changing `geom_adhesion` at runtime takes effect immediately: setting it from 2 N to 0.5 N gave a 0.595 N pull-off.
 - **Meshes.** Meshes use a CoACD convex decomposition with up to 12 parts. Mass is split across the parts by convex-hull volume.
 - **Not modelled.** Cup compliance and leakage over time are not modelled, and the factors in the multiplicative calibration model do not interact.
+
+### Timestep convergence and the torsion requirement (2026-12-11)
+
+**Timestep.** The first torsion sweep (0.2 ms) was not monotonic: ratio 100 came out worse than ratio 30. Halving the timestep changed single results a lot. `experiment_timestep.py` reran 48 wrapping scenarios (final conditions, no cups) at several timesteps. Paired log pull-off difference to 0.025 ms:
+
+| Arm | 0.05 ms | 0.1 ms | 0.2 ms |
+|---|---|---|---|
+| torsion 1.4× | −0.044 ± 0.054 | −0.249 ± 0.107 | −0.283 ± 0.118 |
+| torsion 10× | −0.033 ± 0.076 | −0.052 ± 0.124 | −0.328 ± 0.135 |
+| rigid in torsion | +0.010 ± 0.027 | −0.067 ± 0.090 | −0.174 ± 0.129 |
+
+- Wrapping is converged at 0.05 ms but not at 0.2 ms, where pull-off is underestimated by 0.17–0.33 in log and scatters more. From here on, wrapping runs use 0.05 ms.
+- **All earlier wrapping numbers used 0.2 ms.** Paired comparisons at the same timestep are less affected, but not immune. The final wrapping test was rerun at 0.05 ms (see README).
+- Plates are much less sensitive. With layout #40, final conditions and 48 plates, 0.2 ms against 0.05 ms gives −0.077 ± 0.070 (picked 0.94 vs 0.96). Plates stay at 0.2 ms.
+
+**Torsion sweep** (`experiment_torsion.py`, standard arm, final wrapping conditions, 256 held-out scenarios, seed 1001, no cups, 0.05 ms):
+
+| k_t/k_b | 1.4 | 3 | 10 | 30 | 100 | rigid |
+|---|---|---|---|---|---|---|
+| held | 108 | 123 | 125 | 132 | 133 | 141 |
+| ≥ 1 N | 0.31 | 0.39 | 0.42 | 0.44 | 0.43 | 0.47 |
+| mean pull-off | 0.52 N | 0.70 N | 1.13 N | 1.80 N | 2.03 N | 2.05 N |
+| sideways (x) pulls | 0.55 N | 0.88 N | 1.84 N | 3.40 N | 3.98 N | 3.95 N |
+| vs rigid (log, paired) | −0.69 ± 0.10 | −0.48 ± 0.08 | −0.31 ± 0.08 | −0.12 ± 0.07 | −0.08 ± 0.06 | 0 |
+| share of the gap closed | 0 | 0.31 | 0.55 | 0.82 | 0.89 | 1 |
+
+- Half of the torsion loss is recovered at k_t/k_b ≈ 8 and 80 % at ≈ 27. At 100 the arm is not significantly different from rigid.
+- Between 3 and 30, every 10× in the ratio adds about 0.35 in log pull-off.
+- The loss is almost all in sideways pulls. Pulls in the bending plane barely change.
+
+### Layout re-optimisation under the final modelling conditions (2026-12-11)
+
+`opt_flat.py --final` uses the conditions of the final test: torsion joints (1.4×), shared vacuum line with 0.15 mm orifices, rim check, arm gravity with 3 N counter-tension, slip relative to the sealed cups, TPU friction 0.7, and a 0.6 s press. It adds a compliant wrist that locks at 2 sealed cups (single try, no retry), and gives every training plate a fixed misalignment drawn uniformly from ±6°. Training uses 96 plates (seed 11), validation 192 plates (seed 7) with their own misalignments. The previous best layouts were enqueued as start points. Decision rule, fixed before validation: adopt a new layout only if it beats the old one on the validation plates by more than 2 SE (paired).
+
+**Standard arm** (study `final_std`, 56 trials, p up to 2.5). The GP found nothing better than the three enqueued layouts.
+
+| Layout | Train | Validation vs #40 | Picked | Mean pull-off |
+|---|---|---|---|---|
+| #40 (k 0.20, p 1.5, lip 0.039, distal, units 1–11) | +1.116 | 0 | 0.98 | 4.20 N |
+| CMA #29 (k 0.186, p 1.08, lip 0.062, z 0.48, units 1–10) | +1.209 | −0.040 ± 0.048 | 0.97 | 4.07 N |
+| CMA #15 (k 0.183, p 1.09, lip 0.065, z 0.41, units 1–11) | +1.091 | −0.099 ± 0.050 | 0.96 | 3.79 N |
+| GP #47 | +0.891 | −0.367 ± 0.066 | 0.93 | 3.34 N |
+
+→ **#40 stays.**
+
+**Wider arm** (study `final_wide`, 56 trials, k up to 0.27, p up to 3). Eight trials were lost to an interrupted command and marked failed.
+
+| Layout | Train | Validation vs #41 | Picked | Mean pull-off |
+|---|---|---|---|---|
+| **GP #51 (k 0.27, p 1.53, lip 0.036, distal, units 1–12)** | +1.815 | **+0.264 ± 0.039** | 0.96 | 7.36 N |
+| GP #33 (k 0.27, p 1.44, lip 0.032, distal, units 1–11) | +1.716 | +0.255 ± 0.054 | 0.95 | 7.57 N |
+| GP #49 (k 0.27, p 1.70, lip 0.035, distal, units 1–12) | +1.737 | +0.176 ± 0.037 | 0.96 | 6.81 N |
+| #41 (k 0.27, p 1.92, lip 0.039, z 0.87, units 1–12) | +1.638 | 0 | 0.95 | 6.01 N |
+
+→ **#51 replaces #41** (`layouts/recommended.json`, key `wide_v2`). Compared with #41, the cups shrink more slowly towards the tip (p 1.53 instead of 1.92) and sit at the very distal end of each face.
+
+### Final test of #51 and wrapping rerun at 0.05 ms (2026-12-11)
+
+**Plates, wider arm, layout #51**: 192 final-test plates (seed 2027), same settings as the earlier final test of #41. Picked / ≥ 1 N / mean pull-off / attempts:
+
+| | #41 (earlier) | #51 |
+|---|---|---|
+| no cups | 0.00 | 0.00 |
+| rigid single try, aligned | 0.95 / 0.94 / 6.36 N | 0.96 / 0.95 / 7.46 N |
+| strategy, −6° | 0.84 / 0.82 / 5.15 N / 2.14 | 0.85 / 0.84 / 6.55 N / 2.01 |
+| strategy, 0° | 0.94 / 0.91 / 6.13 N / 1.97 | 0.97 / 0.93 / 7.31 N / 1.91 |
+| strategy, +6° | 0.95 / 0.92 / 5.74 N / 2.04 | 0.98 / 0.94 / 7.18 N / 2.02 |
+
+The strategy rows use retries while fewer than 2 cups have sealed.
+
+**Wrapping, final test rerun at 0.05 ms** (`final_test.py wrap_cached`, 256 scenarios, seed 2027). The 0.2 ms values from 2026-12-10 are in brackets.
+
+| Case | Held | ≥ 1 N | Mean pull-off | Paired (log) |
+|---|---|---|---|---|
+| standard, no cups | 113 [96] | 0.35 [0.29] | 0.52 N [0.44] | – |
+| standard, cups #40 | 116 [99] | 0.35 | 0.54 N | vs no cups +0.028 ± 0.020 [+0.030 ± 0.029] |
+| wider, no cups | 134 [123] | 0.50 [0.45] | 0.89 N [0.82] | vs standard +0.376 ± 0.060 [+0.418 ± 0.058] |
+| wider, cups #51 | 135 | 0.50 | 0.92 N | vs no cups +0.018 ± 0.020 [#41: −0.054 ± 0.032] |
+| standard, passive flush cups | 113 | – | 0.52 N | vs no cups −0.004 ± 0.019 [+0.043 ± 0.030] |
+
+The conclusions do not change: cups do not hurt wrapping, the wider arm wraps better, and passive cups do nothing. The absolute wrapping forces were about 15 % low at 0.2 ms.
