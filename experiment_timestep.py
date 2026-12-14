@@ -23,7 +23,7 @@ import numpy as np
 from optimize import RANDOM_TEST, evaluate_many, transform
 from scenarios import sample
 
-ARMS = {"r1.4": "build/torsion/std_r1.4", "r10": "build/torsion/std_r10",
+ARMS = {"t60": "build/robot_t60_tors", "r1.4": "build/torsion/std_r1.4", "r10": "build/torsion/std_r10",
         "r100": "build/torsion/std_r100", "rigid": "build/robot"}
 
 

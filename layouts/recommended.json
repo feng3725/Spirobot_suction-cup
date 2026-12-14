@@ -37,5 +37,35 @@
    "z_frac": 1.0,
    "max_link": 12
   }
+ },
+ "t60": {
+  "arm": "tool-default thickness 0.6 x base width, cone1 5 deg, cone2 0, joint stiffness 3x (15 N*m/rad), 90 N tendon",
+  "robot": "build/robot_t60",
+  "build": "python build_robot.py --out build/robot_t60 --thickness-ratio 0.6 --cone1-deg 5 --cone2-deg 0 --joint-stiffness 15 --joint-damping 0.6 --tendon-gear 150",
+  "source": "opt_flat.py --final on the 0.6 arm (study final_t60, 48 trials, two rows allowed), trial 40; beat #51 in one row (trial 1) on 192 development plates by +0.241 +- 0.104 (log pull-off, paired)",
+  "params": {
+   "size_ratio": 0.27,
+   "size_exponent": 1.0054679235982409,
+   "lip_ratio": 0.03401098492964226,
+   "z_frac": 0.3323759416354027,
+   "max_link": 7,
+   "rows": 2,
+   "x_frac": 0.0062942187163997935
+  }
+ },
+ "t60d": {
+  "arm": "full tool default: 0.6 x base width, cone1 5 deg, cone2 15 deg (the paper's hexagonal cross-section); the bevels leave a 24-26 mm flat band on unit 1, room for one row",
+  "robot": "build/robot_t60d",
+  "build": "python build_robot.py --out build/robot_t60d --thickness-ratio 0.6 --cone1-deg 5 --cone2-deg 15 --joint-stiffness 15 --joint-damping 0.6 --tendon-gear 150",
+  "source": "not optimised separately: the best one-row layout of study final_t60 (trial 1 = #51 of the wider arm)",
+  "params": {
+   "size_ratio": 0.27,
+   "size_exponent": 1.5318639477446672,
+   "lip_ratio": 0.03641517005822525,
+   "z_frac": 1.0,
+   "max_link": 12,
+   "rows": 1,
+   "x_frac": 0.5
+  }
  }
 }

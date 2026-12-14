@@ -17,6 +17,18 @@ early statements were later corrected; the current results are in
   to 15 deg, fails at 20 deg).
 - The wrist lock and the retry rule first counted cups in contact; they now
   count cups that have sealed.
+- Wrapping runs before 2026-12-11 used a 0.2 ms timestep, which is not
+  converged once the joints are compliant in torsion (absolute wrapping
+  forces about 15–30 % low). The final wrapping tests were rerun at 0.05 ms.
+- "Standard arm" in this log means unit thickness 0.2 × base width (the GUI
+  minimum, taken from a test case of the upstream repository). The design
+  tool's default is 0.6 × base width. From 2026-12-12 the 0.2 arm is called
+  the thin arm.
+- The 2026-12-10 statement that the unit exported "with cone2 = 0" equals the
+  simplified unit is wrong: that export also had cone1 = 0, because an empty
+  command-line argument was read as 0. The simplified unit is the unit with
+  cone1 = cone2 = 0. The "real" units with the default cuts (cone1 clamped to
+  2.07° on the thin arm, cone2 15°) were exported correctly.
 
 ---
 
@@ -579,3 +591,90 @@ The strategy rows use retries while fewer than 2 cups have sealed.
 | standard, passive flush cups | 113 | – | 0.52 N | vs no cups −0.004 ± 0.019 [+0.043 ± 0.030] |
 
 The conclusions do not change: cups do not hurt wrapping, the wider arm wraps better, and passive cups do nothing. The absolute wrapping forces were about 15 % low at 0.2 ms.
+
+### Rerun on the 0.6 arm, the design tool's default (2026-12-12 to 2026-12-14)
+
+**Why.** The arm used so far (thickness 0.2 × base width) is the GUI minimum, not the design tool's default of 0.6, and the "real unit" export with cone2 = 0 also had cone1 = 0 (see the header of this file). The main comparisons were rerun on the 0.6 arm with the default cone1 of 5°: wrapping, plates, and the plate layout optimisation. From here on the 0.2 arm is called the thin arm.
+
+**Model changes**
+- `build_robot.py --cone1-deg / --cone2-deg` applies the tool's cone cuts analytically. The cut unit is the convex hull of 12 vertices, and its volume matches the OpenCascade export (`tools/export_baselink.ts`) to 0.000 % (cone1 only) and 0.025 % (both cuts). `face_halfwidth()` gives the half-width of the flat inner face at any point (s·t/2 − z·tan(cone1/2) − s·face_y·tan(cone2)). `suckers.plan_cups` now checks the cup against it; without cuts the cup plans are identical to the earlier code (checked for 15 layout and arm combinations).
+- `tools/export_baselink.ts`: an empty argument now keeps the tool's default. Before, it became 0, which is how the cone1 = 0 export happened.
+- Joint stiffness 3× (15 on the base joint) and tendon gear 150 N, both in proportion to the thickness, so the 0.6 arm curls like the thin arm without load. Torsion springs of 1.4× the bending stiffness as before (`experiment_checks.add_torsion`).
+- `opt_flat.py --rows-max 2` adds two full rows (`rows`, `x_frac`; x_frac 0 = the rows touch at the mid-plane).
+- `pulloff_test.py` sets `<size memory="64M"/>`. The 0.6 arm stopped with `mj_stackAlloc: out of memory`; results of the other arms are unchanged.
+
+**Arms.** `t60`: cone2 = 0, 569 g, flat inner face 47.5 mm wide on unit 1. `t60d`: cone2 = 15° (the tool default and the paper's hexagonal cross-section), 451 g; the bevels leave a flat band of 25.1 mm on unit 1, room for one row. `t60k5`: the `t60` geometry with the thin arm's joint stiffness (5) and tendon force (30 N), a control that separates geometry from force. Thin arm 199 g, wider arm 298 g.
+
+**Timestep.** `t60` wrapping, 48 scenarios, final conditions: 0.05 ms against 0.025 ms −0.017 ± 0.075. 0.05 ms is converged on this arm too.
+
+**Counter-tension on tendon 2** (`final_test.py dev`; 96 development plates, seed 7; aligned, rigid single try; layout #51 in one row). Picked / mean pull-off:
+
+| Counter-tension | 3 N | 4.5 N | 6 N | 9 N | 12 N |
+|---|---|---|---|---|---|
+| `t60` | 0.50 / 3.29 N | – | 0.93 / 7.23 N | **0.99 / 7.70 N** | 0.71 / 5.88 N |
+| `t60d` | 0.80 / 5.76 N | 0.96 / 7.38 N | **0.99 / 7.97 N** | 0.89 / 6.36 N | 0.49 / 3.02 N |
+
+Chosen: 9 N for `t60`, 6 N for `t60d` (thin and wider arm: 3 N). The heavier `t60` needs the most. As on the thin arm, the pick rate falls on both sides of the optimum (sag below it, the arm bent away from the plate above it).
+
+**Layout optimisation on `t60`** (study `final_t60`): `opt_flat.py --final --robot-dir build/robot_t60_tors --k-max 0.27 --p-max 3 --rows-max 2 --counter-n 9 --calibration calibration/active/active_fem_v2.json --study-name final_t60 --out build/opt_flat_final_t60 --trials 48`, GP seed 0. Start points: the reference, #51 in one row, the thin arm's #40, and #51 in two rows (units 1–12 with x_frac 1; units 1–7 with x_frac 1 and 0.5). Training: 96 plates (seed 11); validation: 192 development plates (seed 7); each plate has a fixed misalignment drawn from ±6°; wrist locks at 2 sealed cups; single try. Validation, paired against #51 in one row (trial 1):
+
+| Trial | Layout | Train | Validation vs trial 1 | Picked | Mean pull-off | Pulls capped at 20 N |
+|---|---|---|---|---|---|---|
+| **40** | two rows, k 0.27, p 1.01, lip 0.034, z 0.33, units 1–7, x_frac 0.006 (14 cups) | 2.141 | **+0.241 ± 0.104** | 0.92 | 11.15 N | 19 % |
+| 31 | two rows, k 0.27, p 1.04, lip 0.037, z 1, units 1–8, x_frac 0.71 (16 cups) | 2.151 | +0.238 ± 0.100 | 0.93 | 10.87 N | 15 % |
+| 34 | two rows, k 0.27, p 1.28, lip 0.037, z 1, units 1–8, x_frac 0.85 | 2.068 | +0.126 ± 0.093 | 0.93 | 9.79 N | 14 % |
+| 5 | #51 in two rows, units 1–7, x_frac 0.5 | 2.036 | +0.080 ± 0.092 | 0.93 | 9.50 N | 12 % |
+| 1 | #51, one row, units 1–12 (12 cups) | 1.756 | 0 | 0.97 | 7.10 N | 3 % |
+| reference | k 0.15, p 1, lip 0.1, z 0.5, units 1–8 | – | −1.811 ± 0.101 | 0.71 | 1.93 N | 0 |
+
+- 9 of the 10 best training trials use two rows, and every one of them has k at its upper bound 0.27. With two rows the unit-1 cup (22.6 mm) about fills the length of the inner face (22.8 mm), so larger cups would not fit anyway.
+- Trial 40 is adopted by the rule fixed in advance (> 2 SE on validation; it is 2.3 SE). Trial 31 is equivalent. `layouts/recommended.json`, key `t60`.
+- Two rows hold more (11.2 vs 7.1 N) but pick slightly fewer plates in a single try with misalignment (0.92 vs 0.97). The log objective counts both; a not-picked plate counts as 0 N.
+- The 20 N cap of the pull test clips 12–19 % of the two-row pulls. This compresses the differences between strong layouts.
+
+**`t60d`** was not optimised separately. It uses #51 in one row (two rows of 22.6 mm cups do not fit on the 25 mm band), with the cup table `experiments/cup_table.py --layout t60d`.
+
+**Plates, final test** (192 plates, seed 2027, final conditions). Picked / ≥ 1 N / mean pull-off / mean attempts:
+
+| | `t60`, counter-tension 9 N | `t60d`, 6 N |
+|---|---|---|
+| no cups | 0.00 | 0.00 |
+| rigid single try, aligned | 1.00 / 0.99 / 15.21 N | 0.99 / 0.98 / 7.63 N |
+| retry while sealed < 2, −6° | 0.98 / 0.91 / 9.12 N / 1.17 | 0.86 / 0.86 / 7.23 N / 1.82 |
+| retry while sealed < 2, 0° | 1.00 / 0.99 / 15.14 N / 1.06 | 1.00 / 0.99 / 7.66 N / 1.64 |
+| retry while sealed < 2, +6° | 0.91 / 0.90 / 11.30 N / 1.20 | 0.99 / 0.99 / 7.57 N / 1.94 |
+| retry while sealed < 3, −6° | 0.86 / 0.85 / 13.56 N / 3.07 | 0.67 / 0.66 / 5.73 N / 3.04 |
+| retry while sealed < 3, 0° | 1.00 / 0.99 / 15.09 N / 1.71 | 0.97 / 0.95 / 7.52 N / 2.87 |
+| retry while sealed < 3, +6° | 1.00 / 0.99 / 13.19 N / 2.10 | 0.99 / 0.98 / 7.73 N / 3.39 |
+| pulls capped at 20 N (rigid, aligned) | 35 % | 4 % |
+
+All strategy rows use the compliant wrist that locks at 2 sealed cups.
+- `t60` needs almost no retries (1.06–1.20 attempts): with 14 large cups, 2 usually seal at the first press.
+- On `t60` the two retry thresholds trade places at ±6°. "Sealed < 2" is better at −6° (0.98 vs 0.86) and worse at +6° (0.91 vs 1.00). On `t60d`, as on the thin arm, "sealed < 2" is better.
+- With "sealed < 2" at ±6°, some `t60` plates slip 3–10 mm while lifted. Picked if slip < 3 / 5 / 10 mm: −6° 0.83 / 0.98 / 0.98, +6° 0.88 / 0.91 / 0.97. On the other arms the threshold changes the pick rate by ≤ 0.03.
+
+**Wrapping, final test** (256 scenarios, seed 2027, gravity, torsion 1.4×, arm friction 0.7, 0.05 ms; wrapping tendon force 90 N on `t60` and `t60d`, 30 N on `t60k5`):
+
+| Case | Held | ≥ 1 N | Mean pull-off | Paired (log pull-off) |
+|---|---|---|---|---|
+| thin, no cups | 113 | 0.35 | 0.52 N | – |
+| wider, no cups | 134 | 0.50 | 0.89 N | +0.376 ± 0.060 vs thin |
+| `t60`, no cups | 185 | 0.71 | 2.48 N | +1.407 ± 0.095 vs thin; +1.031 ± 0.086 vs wider |
+| `t60`, cups `t60` | 182 | 0.70 | 2.48 N | −0.036 ± 0.034 vs no cups |
+| `t60`, passive flush cups | 184 | 0.71 | 2.45 N | −0.019 ± 0.029 vs no cups |
+| `t60d`, no cups | 152 | 0.59 | 1.91 N | +0.925 ± 0.083 vs thin; −0.482 ± 0.087 vs `t60` |
+| `t60d`, cups `t60d` | 151 | 0.58 | 1.92 N | −0.010 ± 0.027 vs no cups |
+| `t60k5`, no cups | 138 | 0.46 | 0.74 N | +0.319 ± 0.063 vs thin; −1.088 ± 0.084 vs `t60` |
+
+- **`t60` against `t60k5`: −1.088 ± 0.084 ≈ ln(1/3).** The two arms have the same geometry; `t60` has 3× the joint stiffness (bending and torsion) and 3× the tendon force, and holds 3× more. Wrapping pull-off scales with the tendon force when the stiffness scales with it. The 0.6 geometry alone (`t60k5` against the thin arm, same stiffness and force) gives 1.38×. So most of the 0.6 arm's wrapping gain depends on the assumed stiffness scaling and on a 90 N drive.
+- Cups do not change wrapping on the 0.6 arms either, active or passive.
+- cone2 = 15° costs wrapping force (−0.482 ± 0.087 against `t60`).
+
+**Corrections to earlier statements**
+- "Cups need a flat inner face: use cone2 = 0" (2026-12-10) holds for the thin arm only, where the default cut leaves a ridge. On the 0.6 arm the default cut leaves a flat band of 24–26 mm on unit 1, and `t60d` picks plates about as well as `t60` with one row of cups.
+- The thin arm's layout #40 also needs cone1 = 0. With the tool's cone1 (clamped to 2.07° at thickness 0.2), unit 1 is about 15.5 mm wide at the cup, less than the 16.7 mm cup.
+- The thin arm is no longer the recommended arm. Its plate pick rates are similar to those of the 0.6 arm, but it holds 2–5× less in both modes.
+
+**Thickness taper.** In the model every unit is a scaled copy of the base unit, so the unit thickness is proportional to unit size. In the design tool cone1 tapers one extrusion along the whole arm, and 5° is less than the taper that keeps the thickness proportional (5.52° at thickness 0.6, 1.84° at 0.2). A printed `t60` is therefore thicker towards the tip than the model: unit 7 +7 %, unit 12 +17 %, unit 24 +70 %. The thicker distal units and their stiffer elastic layer are not modelled. `cup_table.py` lists the modelled face widths; the protocol asks to measure the real ones.
+
+**Documents.** `experiments/README.md` was rewritten in Chinese for the 0.6 arm (cone2 choice in C0, counter-tension 9 / 6 N, B0 cup sizes 4–22 mm, B1 criterion "≥ 50 kPa with 4 of 14 ports sealed", force gauge 50–100 N, load cells 0–200 N). `experiments/cup_table.py` handles rows, flat-face width, distance from the mid-plane and the cone1 taper; its default layout is `t60`.

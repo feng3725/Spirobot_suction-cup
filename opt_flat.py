@@ -1,11 +1,14 @@
 """Optimise active cups for picking plates (flat_grasp.py protocol).
 
-Design variables (one row, one cup per link on links 1..max_link):
+Design variables (one cup per link on links 1..max_link; one row unless
+--rows-max 2; upper bounds of size_ratio and size_exponent via --k-max, --p-max):
     size_ratio     0.05-0.20  cup diameter on link 1 / base width (0.20 = full link thickness)
     size_exponent  0-1.5      cup diameter scales with unit size^p
     lip_ratio      0.02-0.3   protrusion / diameter (log scale)
     z_frac         0-1        position along the inner face (0 proximal, 1 distal)
     max_link       2-12       last link with a cup (a 2 mm vacuum tube fits up to link 12)
+    rows, x_frac   --rows-max 2 only: one or two full rows; x_frac 0 = the two rows
+                   touch at the mid-plane, 1 = at the edges of the flat face
 
 Objective (maximised): mean of log(pull-off + 0.1 N) over --n-train plates
 (fixed draw shared by all trials); a plate that is not picked counts as 0 N.
@@ -39,22 +42,28 @@ from flat_grasp import plates, run_task
 from suckers import SuckerLayout, add_suckers, plan_cups
 
 ROBOT = "build/robot"
-BOUNDS = dict(k_max=0.20, p_max=1.5)
+BOUNDS = dict(k_max=0.20, p_max=1.5, rows_max=1)
 REFERENCE = dict(size_ratio=0.15, size_exponent=1.0, lip_ratio=0.1, z_frac=0.5, max_link=8)
 
 
 def layout_of(p: dict) -> SuckerLayout:
+    """rows / x_frac are optional (default one row); two rows are full rows
+    (not staggered), x_frac 0 = touching at the centre line, 1 = at the face edges."""
     return SuckerLayout(size_ratio=p["size_ratio"], size_exponent=p["size_exponent"], spacing=1,
-                        coverage=1.0, rows=1, lip_ratio=p["lip_ratio"], z_frac=p["z_frac"],
+                        coverage=1.0, rows=int(p.get("rows", 1)), stagger=False,
+                        x_frac=float(p.get("x_frac", 0.5)), lip_ratio=p["lip_ratio"], z_frac=p["z_frac"],
                         max_link=int(p["max_link"]))
 
 
 def suggest(t: optuna.Trial) -> dict:
-    return dict(size_ratio=t.suggest_float("size_ratio", 0.05, BOUNDS["k_max"]),
-                size_exponent=t.suggest_float("size_exponent", 0.0, BOUNDS["p_max"]),
-                lip_ratio=t.suggest_float("lip_ratio", 0.02, 0.3, log=True),
-                z_frac=t.suggest_float("z_frac", 0.0, 1.0),
-                max_link=t.suggest_int("max_link", 2, 12))
+    p = dict(size_ratio=t.suggest_float("size_ratio", 0.05, BOUNDS["k_max"]),
+             size_exponent=t.suggest_float("size_exponent", 0.0, BOUNDS["p_max"]),
+             lip_ratio=t.suggest_float("lip_ratio", 0.02, 0.3, log=True),
+             z_frac=t.suggest_float("z_frac", 0.0, 1.0),
+             max_link=t.suggest_int("max_link", 2, 12))
+    if BOUNDS["rows_max"] > 1:
+        p.update(rows=t.suggest_int("rows", 1, BOUNDS["rows_max"]), x_frac=t.suggest_float("x_frac", 0.0, 1.0))
+    return p
 
 
 def final_opts(counter_n: float) -> dict:
@@ -110,8 +119,9 @@ def stats(rows: list) -> dict:
 
 
 def fmt(p: dict) -> str:
+    rows = "" if int(p.get("rows", 1)) == 1 else f" rows=2 x={p.get('x_frac', 0.5):.2f}"
     return (f"k={p['size_ratio']:.3f} p={p['size_exponent']:.2f} lip={p['lip_ratio']:.3f} "
-            f"z={p['z_frac']:.2f} links=1-{int(p['max_link'])}")
+            f"z={p['z_frac']:.2f} links=1-{int(p['max_link'])}{rows}")
 
 
 def main() -> None:
@@ -131,6 +141,7 @@ def main() -> None:
     ap.add_argument("--robot-dir", default="build/robot")
     ap.add_argument("--k-max", type=float, default=0.20)
     ap.add_argument("--p-max", type=float, default=1.5)
+    ap.add_argument("--rows-max", type=int, default=1, help="2: also search two full rows (rows, x_frac)")
     ap.add_argument("--study-name", default="flat")
     ap.add_argument("--enqueue", default=None, help="JSON dict of extra start params")
     ap.add_argument("--sampler", choices=["gp", "cmaes"], default="gp")
@@ -145,7 +156,7 @@ def main() -> None:
     args = ap.parse_args()
     global ROBOT
     ROBOT = args.robot_dir
-    BOUNDS.update(k_max=args.k_max, p_max=args.p_max)
+    BOUNDS.update(k_max=args.k_max, p_max=args.p_max, rows_max=args.rows_max)
     opts = final_opts(args.counter_n) if args.final else None
     warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning)
     optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -163,7 +174,8 @@ def main() -> None:
                                                                       sigma0=0.3, popsize=args.batch, n_startup_trials=0)))
     train_err = misalignments(args.n_train, args.train_seed, args.err_max) if args.final else None
     if not study.trials:
-        study.enqueue_trial(REFERENCE)
+        # with a rows dimension, fix it for the reference too (else it is sampled)
+        study.enqueue_trial(REFERENCE if BOUNDS["rows_max"] == 1 else dict(REFERENCE, rows=1, x_frac=0.5))
         if args.enqueue:
             extra = json.loads(args.enqueue)
             for p in (extra if isinstance(extra, list) else [extra]):

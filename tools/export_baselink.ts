@@ -1,5 +1,8 @@
 // Export the real SpiRob base link (with cone cuts) as STL, headless.
 // Usage: npx tsx export_baselink.ts <thickness_ratio> <out.stl> [cone1] [cone2]
+// Omitted or empty cone arguments keep the tool defaults (cone1 5 deg, clamped
+// to what the thickness allows; cone2 15 deg). Before 2026-12-11 an empty
+// argument was read as 0.
 import { writeFileSync } from "node:fs";
 import opencascade from "replicad-opencascadejs";
 import { setOC } from "replicad";
@@ -12,8 +15,8 @@ setOC((await opencascade()) as never);
 const p0 = { ...defaultParams(), a: 4.95, b: 0.1764, dtheta_deg: 30, theta_max_pi: 6, p: 0.5 } as any;
 let { params, design } = resolve(p0) as any;
 const over: any = { ...p0, extrusion: Number(ratio) * design.baseSize };
-if (c1 !== undefined) over.cone_angle1 = Number(c1);
-if (c2 !== undefined) over.cone_angle2 = Number(c2);
+if (c1 !== undefined && c1 !== "") over.cone_angle1 = Number(c1);
+if (c2 !== undefined && c2 !== "") over.cone_angle2 = Number(c2);
 ({ params, design } = resolve(over) as any);
 const ctx = makeContext(params, () => {});
 const solid = baselinkSolid(ctx)!;

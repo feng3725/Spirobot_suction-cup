@@ -7,8 +7,18 @@ geometry code out of DesignTool.py with `ast`, runs it on a stub object, and
 then calls the unchanged xml_generator.generate_mujoco_xml.
 
 Differences from DesignTool.export_xml (documented, intentional):
-- The link STL is a plain extrusion of the base-unit polygon (primary +
-  mirror). The optional cone1/cone2 manufacturing cuts are not applied.
+- By default (cone1_deg = cone2_deg = 0) the link STL is a plain extrusion
+  of the base-unit polygon (primary + mirror). With --cone1-deg / --cone2-deg
+  the tool's cone cuts are applied analytically:
+      cone1: the thickness tapers from the base face, |x| <= h - z tan(cone1/2)
+      cone2: four bevels through the central axis, |x| <= ... - |y| tan(cone2)
+  (h = half the extrusion, z = axial distance from the unit's proximal face,
+  y = distance from the central axis in the bending plane). The cut unit is
+  convex and written as the hull of its 12 vertices; this matches the
+  OpenCascade export of the web tool (tools/export_baselink.ts). Cuts that
+  leave a ridge instead of a flat inner face are rejected.
+  Note: the tool's defaults are cone1 5 deg (clamped to what the thickness
+  allows) and cone2 15 deg; this script's defaults are 0 (earlier runs).
 - Only the planar two-cable variant (hinge joints) is supported.
 
 Usage:
@@ -43,11 +53,13 @@ class SpiRobDesign:
     elastic_percent: float = 5.0
     tip_hole_pos: float = 50.0   # % of half tip width
     base_hole_pos: float = 90.0  # % of half base width
-    thickness_ratio: float = 0.2  # extrusion depth / base width (GUI min 0.2)
+    thickness_ratio: float = 0.2  # extrusion depth / base width (GUI min 0.2, tool default 0.6)
     joint_stiffness: float = 5.0
     joint_damping: float = 0.2
     gravity: float = 0.0
     tendon_gear: float = 50.0    # N of tendon force at ctrl = 1
+    cone1_deg: float = 0.0       # tool default 5 (thickness taper); 0 = no cut
+    cone2_deg: float = 0.0       # tool default 15 (bevels); 0 = no cut
 
 
 @dataclass
@@ -70,6 +82,17 @@ class RobotInfo:
     # Real (cone-cut) links have no flat inner face but a ridge from
     # (face_z0, face_y) to (face_z1, face_y_end). None = flat face at face_y.
     face_y_end: Optional[float] = None
+    # Cone cuts of the unit (see the module docstring); 0 = none
+    cone1_deg: float = 0.0
+    cone2_deg: float = 0.0
+
+
+def face_halfwidth(info: RobotInfo, z_mm: float, s: float = 1.0) -> float:
+    """Half-width (mm, along the extrusion) of the flat inner face of a unit
+    scaled by s, at axial position z_mm (in that unit's frame, 0 = proximal
+    face). Without cone cuts this is s * thickness / 2."""
+    return (s * info.thickness / 2 - z_mm * math.tan(math.radians(info.cone1_deg / 2))
+            - s * info.face_y * math.tan(math.radians(info.cone2_deg)))
 
 
 # ---------------------------------------------------------------- geometry
@@ -206,6 +229,26 @@ def _write_prism_stl(path: Path, poly_yz: List[Tuple[float, float]], thickness: 
             f.write(b"\0\0")
 
 
+def _write_cone_cut_stl(path: Path, poly_yz: List[Tuple[float, float]], thickness: float,
+                        cone1_deg: float, cone2_deg: float) -> None:
+    """The extruded hexagon with the tool's cone1/cone2 cuts (convex hull of
+    its 12 vertices). Raises if a cut would reach the hexagon's edge (ridge)."""
+    import numpy as np
+    import trimesh
+
+    t1 = math.tan(math.radians(cone1_deg / 2))
+    t2 = math.tan(math.radians(cone2_deg))
+    pts = []
+    for y, z in poly_yz:
+        f = thickness / 2 - z * t1 - abs(y) * t2
+        if f <= 1e-6:
+            raise ValueError(f"cone cuts leave no flat face at (y {y:.2f}, z {z:.2f}) mm (half-width {f:.3f}); "
+                             "export the unit with tools/export_baselink.ts instead")
+        pts += [(f, y, z), (-f, y, z)]
+    hull = trimesh.convex.convex_hull(np.array(pts))
+    hull.export(path)
+
+
 # ---------------------------------------------------------------- main API
 def build(out_dir: str | Path, design: SpiRobDesign | None = None) -> Tuple[Path, RobotInfo]:
     """Write baselink.stl, robot.xml and robot_info.json into out_dir."""
@@ -234,7 +277,10 @@ def build(out_dir: str | Path, design: SpiRobDesign | None = None) -> Tuple[Path
     hexagon = sorted(pts, key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
     poly_yz = [(y, z) for z, y in hexagon]
     stl_path = out_dir / "baselink.stl"
-    _write_prism_stl(stl_path, poly_yz, thickness)
+    if design.cone1_deg > 0 or design.cone2_deg > 0:
+        _write_cone_cut_stl(stl_path, poly_yz, thickness, design.cone1_deg, design.cone2_deg)
+    else:
+        _write_prism_stl(stl_path, poly_yz, thickness)
 
     # unit height = axis edge length of the base unit (same as export_xml)
     axis_pts = [p for p in prim if abs(p[1]) < 1e-6]
@@ -281,7 +327,7 @@ def build(out_dir: str | Path, design: SpiRobDesign | None = None) -> Tuple[Path
         tip_width=float(stub._tip_size), unit_height=unit_height,
         thickness=thickness, scale=gamma, face_y=face_y,
         face_z0=face_z[0], face_z1=face_z[-1], site_points=site_points,
-        design=asdict(design),
+        design=asdict(design), cone1_deg=design.cone1_deg, cone2_deg=design.cone2_deg,
     )
     (out_dir / "robot_info.json").write_text(json.dumps(asdict(info), indent=2), encoding="utf-8")
     return xml_path, info

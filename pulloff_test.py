@@ -91,6 +91,10 @@ def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | No
     opt.set("integrator", "implicitfast")
     opt.set("cone", "elliptic")
     opt.set("gravity", "0 0 0" if cfg.gravity == 0 else f"0 0 {-cfg.gravity:g}")
+    # Larger arena: a scenario with several hundred contacts overflowed the
+    # 16 MB default once (mj_stackAlloc). The size does not change results.
+    if root.find("size") is None:
+        ET.SubElement(root, "size", memory="64M")
 
     if obj is None:
         obj = default_cylinder(cfg.obj_radius_mm, cfg.obj_length_mm, cfg.obj_mass_g, cfg.obj_friction)

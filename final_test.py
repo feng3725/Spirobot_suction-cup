@@ -12,12 +12,22 @@ on new draws with every realism switch on:
 - arm friction 0.7 (TPU)
 - press held 0.6 s so the largest cups evacuate through the orifice
 
+Arms (ARMS): std = thin arm (0.2 x base width), wide = 0.3, t60 / t60d = tool
+default 0.6 with cone1 5 deg and cone2 0 / 15 deg, t60k5 = the 0.6 geometry
+with the thin arm's joint stiffness and tendon force (control). Layout keys
+are std, wide (#41), and every key of layouts/recommended.json; the prefix
+of a key selects its arm.
+
 Parts (each fits in one sandbox command):
-  dev_wide    tune the wide arm's counter-tension on the DEV plates (seed 7)
-  plates_std  standard arm + layout #40, errors -6..+6 deg
-  plates_wide wider arm + layout #41, errors -6, 0, +6 deg
-  wrap        wrapping, 256 scenarios, both arms with and without cups
+  dev         tune an arm's counter-tension on the DEV plates (seed 7):
+              dev --arm t60 --values 3 6 9 12 [--params JSON]
+  plates      final plate test of a layout: plates --arm t60 --errors 0 --baseline
+  wrap_cached wrapping at 0.05 ms, cached per case:
+              wrap_cached --cases t60_nocups t60_cups t60_passive ...
+              (<layout>_cups, <layout>_nocups, <arm>_passive)
   report      print the summary tables from the saved results
+  dev_wide, plates_std, plates_wide, wrap: the 2026-12-10 runs, kept so they
+              can be reproduced (wrap uses the unconverged 0.2 ms timestep)
 """
 from __future__ import annotations
 
@@ -44,6 +54,19 @@ OUT = Path("build/final")
 SEED = 2027
 CAL = "calibration/active/active_fem_v2.json"
 STD, WIDE = "build/robot_tors", "build/robot_t30_k15_tors"
+T60, T60D = "build/robot_t60_tors", "build/robot_t60d_tors"
+# arm prefix of a layout key -> (torsion-compliant robot dir, wrapping tendon ctrl)
+# std: 0.2 thickness, k 5, 50 N gear -> 30 N; wide: 0.3, k 7.5 -> 45 N;
+# t60 / t60d: 0.6 (tool default), cone1 5 deg, cone2 0 / 15 deg, k 15, 150 N gear -> 90 N
+ARMS = {"std": (STD, 0.6), "wide": (WIDE, 0.9), "t60": (T60, 0.6), "t60d": (T60D, 0.6),
+        # 0.6 geometry with the thin arm's joint stiffness (5) and tendon (50 N gear -> 30 N):
+        # separates the effect of the geometry from that of the 3x tendon force
+        "t60k5": ("build/robot_t60k5_tors", 0.6)}
+PASSIVE_CAL = "calibration/fem_lit/fem_full.json"
+
+
+def arm_of(key: str) -> str:
+    return key.split("_")[0]
 NET = dict(mode="shared", orifice_mm=0.15)
 RETRY = [0, 3, -3, 6, -6]
 TPU_MU = 0.7
@@ -71,7 +94,7 @@ def layouts():
     if rec.exists():
         for k, v in json.loads(rec.read_text()).items():
             if k not in out:
-                out[k] = (WIDE if k.startswith("wide") else STD, v["params"])
+                out[k] = (ARMS[arm_of(k)][0], v["params"])
     return out
 
 
@@ -125,18 +148,36 @@ def summarize(rows):
 
 
 def part_dev_wide(pool):
-    xml = xml_for("wide")
-    scen = plates(96, 7, load_info(WIDE + "/robot_info.json"))
+    part_dev(pool, "wide", (3.0, 4.5, 6.0))
+
+
+def part_dev(pool, arm: str, values, params: dict | None = None):
+    """Counter-tension on tendon 2 for an arm, on the 96 DEV plates (seed 7),
+    rigid single try, aligned. Chosen by picked share, ties by mean pull-off.
+    Uses the arm's layout from layouts(), or `params` (e.g. before a layout
+    exists for that arm). Saves build/final/dev_<arm>.json."""
+    robot = ARMS[arm][0]
+    if params is None:
+        xml = xml_for(arm)
+    else:
+        xml = f"{robot}/dev_cups.xml"
+        add_suckers(f"{robot}/robot.xml", load_info(f"{robot}/robot_info.json"), layout_of(params), xml)
+    scen = plates(96, 7, load_info(robot + "/robot_info.json"))
     best, rows = None, {}
-    for c in (3.0, 4.5, 6.0):
-        r = list(pool.map(_one, [dict(xml=xml, robot=WIDE, sc=s, err=0, fc=flat_cfg(c)) for s in scen], chunksize=4))
+    for c in values:
+        r = list(pool.map(_one, [dict(xml=xml, robot=robot, sc=s, err=0, fc=flat_cfg(c)) for s in scen], chunksize=4))
         s = summarize(r)
         rows[c] = s
-        print(f"  wide, counter-tension {c:g} N: picked {s['picked']:.2f}, mean {s['mean_f']:.2f} N")
-        if best is None or s["picked"] > rows[best]["picked"]:
+        print(f"  {arm}, counter-tension {c:g} N: picked {s['picked']:.2f}, mean {s['mean_f']:.2f} N", flush=True)
+        if best is None or (s["picked"], s["mean_f"]) > (rows[best]["picked"], rows[best]["mean_f"]):
             best = c
-    print(f"  -> wide arm counter-tension {best:g} N")
-    (OUT / "dev_wide.json").write_text(json.dumps(dict(rows=rows, chosen=best), indent=1))
+    print(f"  -> {arm} arm counter-tension {best:g} N")
+    (OUT / f"dev_{arm}.json").write_text(json.dumps(dict(rows=rows, chosen=best, params=params), indent=1))
+
+
+def counter_for(arm_key: str) -> float:
+    p = OUT / f"dev_{arm_of(arm_key)}.json"
+    return json.loads(p.read_text())["chosen"] if p.exists() else 3.0
 
 
 def part_plates(pool, arm, errors, counter, baseline: bool):
@@ -150,9 +191,13 @@ def part_plates(pool, arm, errors, counter, baseline: bool):
         nocup = list(pool.map(_one, [dict(xml=f"{robot}/robot.xml", robot=robot, sc=s, err=0, fc=flat_cfg(counter))
                                      for s in scen], chunksize=4))
         res.update(rigid_single_0=summarize(single), no_cups_0=summarize(nocup))
+        res["per_plate_rigid_single_0"] = [r["pulloff_n"] for r in single]
     retry = run_retry(pool, xml, robot, scen, errors, flat_cfg(counter, wrist_k=0.02, lock_after_cups=2))
     res["strategy"] = {str(e): {k: summarize(v) for k, v in d.items() if k.startswith("need")}
                        for e, d in retry.items()}
+    res["per_plate_strategy"] = {str(e): {k: [r["pulloff_n"] for r in v] for k, v in d.items() if k.startswith("need")}
+                                 for e, d in retry.items()}
+    res["counter_tendon_n"] = counter
     tag = "_".join(f"{e:+d}" for e in errors)
     (OUT / f"plates_{arm}_{tag}.json").write_text(json.dumps(res, indent=1))
     report_plates(arm, res)
@@ -163,7 +208,7 @@ def merged(arm):
     for p in sorted(OUT.glob(f"plates_{arm}_[+-]*.json")):
         r = json.loads(p.read_text())
         res["strategy"].update(r["strategy"])
-        res.update({k: v for k, v in r.items() if k != "strategy"})
+        res.update({k: v for k, v in r.items() if k not in ("strategy", "per_plate_strategy")})
     res["strategy"] = dict(sorted(res["strategy"].items(), key=lambda kv: float(kv[0])))
     return res
 
@@ -184,12 +229,16 @@ def report_plates(arm, res):
 
 
 def wrap_case(name: str):
-    """'<layout>_nocups' or '<layout>_cups' -> (robot dir, tendon ctrl, layout key or None)."""
+    """'<layout>_nocups', '<layout>_cups' or '<arm>_passive' -> (robot dir, tendon ctrl, kind, key).
+
+    <layout> is a key of layouts() (std, wide_v2, t60, ...); its prefix selects
+    the arm (ARMS). passive = flush self-similar passive cups (k 0.15, p 1,
+    every unit, lip 0.02) with the FEM + literature passive calibration."""
     key, kind = name.rsplit("_", 1)
-    if kind not in ("cups", "nocups"):
-        raise ValueError(f"wrap case {name!r}: use <layout>_cups or <layout>_nocups")
-    wide = key.startswith("wide")
-    return (WIDE if wide else STD), (0.9 if wide else 0.6), (None if kind == "nocups" else key)
+    if kind not in ("cups", "nocups", "passive"):
+        raise ValueError(f"wrap case {name!r}: use <layout>_cups, <layout>_nocups or <arm>_passive")
+    robot, u = ARMS[arm_of(key)]
+    return robot, u, kind, key
 
 
 def part_wrap_cached(pool, cases, dt: float, n: int = 256):
@@ -201,20 +250,32 @@ def part_wrap_cached(pool, cases, dt: float, n: int = 256):
     path = lambda c: cdir / f"{c}_dt{dt:g}_n{n}.json"  # noqa: E731
     todo = [c for c in cases if not path(c).exists()]
     if todo:
+        from optimize import REFERENCE as WRAP_REF, layout_from_params
         scen = sample(n, SEED, "test")
         cal = asdict(CupForceModel.load(CAL))
+        pcal = asdict(CupForceModel.load(PASSIVE_CAL))
         lay = layouts()
         jobs = []
         for c in todo:
-            robot, u, key = wrap_case(c)
+            robot, u, kind, key = wrap_case(c)
             t = replace(RANDOM_TEST, arm_friction=TPU_MU, gravity=9.81, timestep=dt, wrap_ctrl=u)
-            jobs.append(dict(number=f"final_wrap_{c}", layout=None if key is None else asdict(layout_of(lay[key][1])),
-                             robot_dir=robot, work_dir=str(OUT), test=asdict(t), scenarios=scen,
-                             calibration=None if key is None else cal, keep_xml=key is None,
+            if kind == "cups":
+                layout, cc = asdict(layout_of(lay[key][1])), cal
+            elif kind == "passive":
+                layout, cc = asdict(layout_from_params({**WRAP_REF, "lip_ratio": 0.02}, 30.0)), pcal
+            else:
+                layout, cc = None, None
+            jobs.append(dict(number=f"final_wrap_{c}", layout=layout, robot_dir=robot, work_dir=str(OUT),
+                             test=asdict(t), scenarios=scen, calibration=cc, keep_xml=layout is None,
                              objective="log", success_n=1.0))
         for c, r in zip(todo, evaluate_many(pool, jobs)):
             path(c).write_text(json.dumps(r["scenarios"]))
     report_wrap_cached(dt, n)
+
+
+# paired comparisons printed for no-cup arms: case -> reference cases
+NOCUP_REFS = {"wide_nocups": ["std_nocups"], "t60_nocups": ["std_nocups", "wide_nocups"],
+              "t60d_nocups": ["std_nocups", "t60_nocups"], "t60k5_nocups": ["std_nocups", "t60_nocups"]}
 
 
 def report_wrap_cached(dt: float, n: int = 256):
@@ -226,7 +287,9 @@ def report_wrap_cached(dt: float, n: int = 256):
     F = {c: np.array([x["pulloff_n"] for x in s]) for c, s in res.items()}
     y = {c: transform(f, "log") for c, f in F.items()}
     se = lambda v: v.std(ddof=1) / math.sqrt(len(v))  # noqa: E731
-    order = sorted(res, key=lambda c: (c.startswith("wide"), c.rsplit("_", 1)[0], c.endswith("_cups")))
+    arm_rank = {a: i for i, a in enumerate(ARMS)}
+    kind_rank = {"nocups": 0, "cups": 1, "passive": 2}
+    order = sorted(res, key=lambda c: (arm_rank.get(arm_of(c), 9), kind_rank[c.rsplit("_", 1)[1]], c))
     print(f"\nwrapping, {n} new scenarios (seed {SEED}), gravity, torsion 1.4x, arm friction {TPU_MU}, "
           f"timestep {dt * 1e3:g} ms")
     print(f"  {'case':<16} {'held':>7} {'>=1N':>5} {'mean F':>7}   paired (log pull-off)")
@@ -234,18 +297,18 @@ def report_wrap_cached(dt: float, n: int = 256):
     for c in order:
         held = sum(x["link_contacts"] > 0 for x in res[c])
         key, kind = c.rsplit("_", 1)
-        arm = "wide" if key.startswith("wide") else "std"
+        arm = arm_of(key)
+        refs = []
+        if kind in ("cups", "passive"):
+            refs.append(f"{arm}_nocups")
+            if key != arm:
+                refs.append(f"{arm}_cups")   # a re-optimised layout against the arm's earlier one
+        refs += NOCUP_REFS.get(c, [])
         notes = []
-        base = f"{arm}_nocups"
-        if kind == "cups" and base in y:
-            d = y[c] - y[base]
-            notes.append(f"vs {base} {d.mean():+.3f} +- {se(d):.3f}")
-        if c == "wide_nocups" and "std_nocups" in y:
-            d = y[c] - y["std_nocups"]
-            notes.append(f"vs std_nocups {d.mean():+.3f} +- {se(d):.3f}")
-        if kind == "cups" and key != arm and f"{arm}_cups" in y:
-            d = y[c] - y[f"{arm}_cups"]
-            notes.append(f"vs {arm}_cups {d.mean():+.3f} +- {se(d):.3f}")
+        for ref in refs:
+            if ref in y and ref != c:
+                d = y[c] - y[ref]
+                notes.append(f"vs {ref} {d.mean():+.3f} +- {se(d):.3f}")
         out[c] = dict(held=held, success=float((F[c] >= 1).mean()), mean_f=float(F[c].mean()), paired=notes)
         print(f"  {c:<16} {held:>3}/{n} {(F[c] >= 1).mean():>5.2f} {F[c].mean():>7.2f}   " + ";  ".join(notes))
     (OUT / f"wrap_dt{dt:g}.json").write_text(json.dumps(out, indent=1))
@@ -287,12 +350,15 @@ def part_wrap(pool):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("part", choices=["dev_wide", "plates_std", "plates_wide", "plates", "wrap", "wrap_cached",
+    ap.add_argument("part", choices=["dev_wide", "dev", "plates_std", "plates_wide", "plates", "wrap", "wrap_cached",
                                      "report"])
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--errors", type=int, nargs="+", default=None)
     ap.add_argument("--baseline", action="store_true", help="also run no-cups and rigid single try at 0 deg")
-    ap.add_argument("--arm", default="std", help="plates: layout key (std, wide, std_v2, ...)")
+    ap.add_argument("--arm", default="std", help="plates / dev: layout key (std, wide_v2, t60, ...) or arm (dev)")
+    ap.add_argument("--values", type=float, nargs="+", default=[3.0, 6.0, 9.0, 12.0],
+                    help="dev: counter-tensions to try (N)")
+    ap.add_argument("--params", default=None, help="dev: JSON layout params to use instead of the arm's layout")
     ap.add_argument("--cases", nargs="*", default=[], help="wrap_cached: e.g. std_nocups std_cups std_v2_cups")
     ap.add_argument("--wrap-dt", type=float, default=5e-5, help="wrap_cached: timestep (s)")
     args = ap.parse_args()
@@ -310,14 +376,16 @@ def main() -> None:
     with ProcessPoolExecutor(args.workers) as pool:
         if args.part == "dev_wide":
             part_dev_wide(pool)
+        elif args.part == "dev":
+            part_dev(pool, arm_of(args.arm), args.values, json.loads(args.params) if args.params else None)
         elif args.part == "plates_std":
             part_plates(pool, "std", args.errors or [-6, -3, 0, 3, 6], 3.0, args.baseline)
         elif args.part == "plates_wide":
             c = json.loads((OUT / "dev_wide.json").read_text())["chosen"]
             part_plates(pool, "wide", args.errors or [-6, 0, 6], c, args.baseline)
         elif args.part == "plates":
-            c = 3.0 if not args.arm.startswith("wide") else json.loads((OUT / "dev_wide.json").read_text())["chosen"]
-            part_plates(pool, args.arm, args.errors or [-6, -3, 0, 3, 6], c, args.baseline)
+            # counter-tension tuned per arm on the DEV plates (dev_<arm>.json); 3 N if not tuned
+            part_plates(pool, args.arm, args.errors or [-6, -3, 0, 3, 6], counter_for(args.arm), args.baseline)
         elif args.part == "wrap_cached":
             part_wrap_cached(pool, args.cases, args.wrap_dt)
         else:

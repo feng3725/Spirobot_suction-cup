@@ -43,7 +43,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from build_robot import RobotInfo, load_info
+from build_robot import RobotInfo, face_halfwidth, load_info
 
 CUP_GROUP_BIT = 2  # contype/conaffinity bit shared by cups and test objects
 
@@ -120,8 +120,11 @@ def plan_cups(info: RobotInfo, layout: SuckerLayout,
             continue
         s = info.scale ** -(link - 1)
         d = layout.size_ratio * info.base_width * s ** layout.size_exponent
-        thick = info.thickness * s
-        max_d = min(face_len * s, thick if layout.rows == 1 else thick / 2.0)
+        # along the face: z_frac 0 -> touching the proximal end, 1 -> the distal end
+        z = info.face_z0 * s + d / 2 + layout.z_frac * (face_len * s - d)
+        # half-width of the flat face at the cup centre (cone cuts narrow it)
+        hw = face_halfwidth(info, z, s)
+        max_d = min(face_len * s, 2 * hw if layout.rows == 1 else hw)
         if d > max_d:
             skipped.append({"link": link, "diameter_mm": d, "max_mm": max_d})
             continue
@@ -130,12 +133,10 @@ def plan_cups(info: RobotInfo, layout: SuckerLayout,
         else:
             # centre offset: x_frac 0 -> rows touch at the centre line,
             # 0.5 -> +-t/4 (the original layout), 1 -> cup edge at the face edge
-            c = d / 2 + layout.x_frac * (thick / 2 - d)
+            c = d / 2 + layout.x_frac * (hw - d)
             rows = [-c, c]
             if layout.stagger:
                 rows = [rows[idx_from_tip // layout.spacing % 2]]
-        # along the face: z_frac 0 -> touching the proximal end, 1 -> the distal end
-        z = info.face_z0 * s + d / 2 + layout.z_frac * (face_len * s - d)
         y = info.face_y * s
         area = math.pi * (d * 1e-3) ** 2 / 4.0
         f = force_fn(d) if force_fn else layout.pressure_kpa * 1e3 * area
