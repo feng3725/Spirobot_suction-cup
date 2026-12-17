@@ -678,3 +678,118 @@ All strategy rows use the compliant wrist that locks at 2 sealed cups.
 **Thickness taper.** In the model every unit is a scaled copy of the base unit, so the unit thickness is proportional to unit size. In the design tool cone1 tapers one extrusion along the whole arm, and 5° is less than the taper that keeps the thickness proportional (5.52° at thickness 0.6, 1.84° at 0.2). A printed `t60` is therefore thicker towards the tip than the model: unit 7 +7 %, unit 12 +17 %, unit 24 +70 %. The thicker distal units and their stiffer elastic layer are not modelled. `cup_table.py` lists the modelled face widths; the protocol asks to measure the real ones.
 
 **Documents.** `experiments/README.md` was rewritten in Chinese for the 0.6 arm (cone2 choice in C0, counter-tension 9 / 6 N, B0 cup sizes 4–22 mm, B1 criterion "≥ 50 kPa with 4 of 14 ports sealed", force gauge 50–100 N, load cells 0–200 N). `experiments/cup_table.py` handles rows, flat-face width, distance from the mid-plane and the cone1 taper; its default layout is `t60`.
+
+### Follow-ups on the 0.6 arm: pull cap, `t60d` layout, torsion, dynamics (2026-12-14 to 2026-12-17)
+
+**Code changes**
+- `final_test.py`: `--max-force` sets the pull cap of the plate tests (default 20 N as before; other caps are saved as `plates_<arm>_cap<N>_<errors>.json`). `uncap` reruns only the runs that reached a cap with a higher one; the runs are deterministic, so press, lift and the pull up to the old cap are identical, and the rerun checks that the sealed-cup count and the picked flag match. The retry attempts are now run lazily: rotation j only for plates whose earlier attempts all sealed fewer than 3 cups. Checked on 40 plates at −6° on `t60`: identical per-plate results for both retry rules. The per-plate records (picked, pull-off, attempts, sealed cups, slip) are saved.
+- `flat_grasp.run_flat`: optional hooks `probe` (called during the pull) and `after_lift` (replaces the pull once the plate is picked). Default behaviour unchanged.
+- `experiment_torsion.py`: arm `t60` (90 N tendon), and each ratio runs in saved chunks of `--chunk` scenarios, so an interrupted call resumes. Two commands were interrupted from outside during this work; one of them (ratios 30 and 100 together, about 46 min) was also longer than the 25-min limit per command.
+- New `experiment_dynamics.py` (modes, step, shake).
+
+**Pull cap on plates.** 192 final-test plates, aligned single try, pull cap 20 / 40 / 100 N. Picked / mean pull-off / share of pulls at the cap:
+
+| Arm, layout | 20 N cap | 40 N cap | 100 N cap (only the runs that reached 40 N rerun) |
+|---|---|---|---|
+| thin, #40 | 1.00 / 4.70 N | 1.00 / 5.12 N / 1 % | – |
+| wider, #51 | 0.96 / 7.46 N | 0.96 / 8.08 N / 2 % | – |
+| `t60` | 1.00 / 15.21 N / 35 % | 1.00 / 17.63 N / 4 % | 1.00 / 18.97 N (median 16.55, 90th percentile 28.66) / 1 % |
+| `t60d_v2` | – | 1.00 / 10.37 N / 3 % | 1.00 / 11.26 N (median 9.48, 90th percentile 15.75) / 0 % |
+
+`t60` with the strategy, 40 N cap, "sealed < 2" / "sealed < 3": −6° 10.17 / 15.99 N, 0° 17.51 / 17.46 N, +6° 12.17 / 14.75 N. Pick rates do not depend on the cap.
+
+`t60`, 100 N cap, aligned single try, by pull direction (mean pull-off): normal 17.2 N, random 14.2 N, shear towards the tip 18.6 N, shear towards the base 31.9 N (7 of 29 above 40 N). The pulls above 40 N are shear pulls towards the base. Contact forces in one of them (plate 55, 100 N): the link-1 shell pushes on the plate's proximal end face with the whole pull force, the cups carry less than 1 N along the pull. The plate's edge catches on the step where the next, larger unit begins. This is real geometry (the units are stepped), but it is the arm's shape that holds the plate, not the cups.
+
+**Layout search on `t60d`** (study `final_t60d`), same final conditions as `final_t60`, counter-tension 6 N:
+
+```bash
+python opt_flat.py --final --robot-dir build/robot_t60d_tors --k-max 0.27 --p-max 3 --rows-max 2 --counter-n 6 \
+  --calibration calibration/active/active_fem_v2.json --study-name final_t60d --out build/opt_flat_final_t60d \
+  --trials 24 --no-validate --enqueue '[{"size_ratio": 0.27, "size_exponent": 1.5318639477446672, "lip_ratio": 0.03641517005822525, "z_frac": 1.0, "max_link": 12, "rows": 1, "x_frac": 0.5}, {"size_ratio": 0.2, "size_exponent": 1.5, "lip_ratio": 0.038730235306111985, "z_frac": 1.0, "max_link": 11, "rows": 1, "x_frac": 0.5}, {"size_ratio": 0.14, "size_exponent": 1.0, "lip_ratio": 0.034, "z_frac": 0.33, "max_link": 7, "rows": 2, "x_frac": 0.0}, {"size_ratio": 0.27, "size_exponent": 1.0, "lip_ratio": 0.036, "z_frac": 1.0, "max_link": 12, "rows": 1, "x_frac": 0.5}, {"size_ratio": 0.27, "size_exponent": 1.5318639477446672, "lip_ratio": 0.03641517005822525, "z_frac": 0.5, "max_link": 12, "rows": 1, "x_frac": 0.5}]'
+# same options without --enqueue: --trials 48 --no-validate, then --trials 48 --validate-extra 1
+```
+
+Start points: the reference (trial 0), #51 (1), #40 (2), a two-row layout scaled to the band (3), #51 with cups proportional to unit size (4), #51 at the middle of the face (5). Validation on 192 development plates (seed 7), paired against #51 (trial 1):
+
+| Trial | Layout | Train | Validation vs #51 | Picked | Mean pull-off |
+|---|---|---|---|---|---|
+| **4** | k 0.27, p 1.00, lip 0.036, distal, units 1–12, one row | 2.053 | **+0.247 ± 0.022** | 0.99 | 9.53 N |
+| 41 | k 0.27, p 1.20, lip 0.037, distal, units 1–12 | 1.976 | +0.151 ± 0.018 | 0.99 | 8.71 N |
+| 40 | k 0.27, p 1.19, lip 0.037, distal, units 1–12 | 1.975 | +0.152 ± 0.018 | 0.99 | 8.71 N |
+| 1 | #51 | 1.692 | 0 | 0.99 | 7.62 N |
+| reference | k 0.15, p 1, lip 0.1, centre, units 1–8 | 0.237 | −1.680 ± 0.094 | 0.78 | 2.14 N |
+
+- The winner is a start point that I set by hand, not a GP proposal. The GP moved towards it (p 1.15–1.21) but did not reach p 1.0. Between trials 16 and 29 it sampled a corner of the space (p 0, so the 22.6 mm cup fits only on unit 1) that wasted 14 trials.
+- Two rows do not work on the 25 mm band (trial 3: 0.22 picked; trials 6–8 and 15 below 0.62).
+- Adopted as `t60d_v2` (> 2 SE). With p 1.0 every cup is about as long as its face (22.6 mm on unit 1 to 8.2 mm on unit 12).
+
+Final test of `t60d_v2` (192 plates, seed 2027, 40 N cap). Picked / ≥ 1 N / mean pull-off / attempts:
+
+| | `t60d_v2` | `t60d` with #51 (20 N cap) |
+|---|---|---|
+| no cups | 0.00 | 0.00 |
+| rigid single try, aligned | 1.00 / 0.99 / 10.37 N | 0.99 / 0.98 / 7.63 N |
+| retry while sealed < 2, −6° / 0° / +6° | 0.87 / 1.00 / 0.99; 9.87 / 10.37 / 9.67 N; 1.78 / 1.66 / 1.96 | 0.86 / 1.00 / 0.99; 7.23 / 7.66 / 7.57 N |
+| retry while sealed < 3, −6° / 0° / +6° | 0.67 / 0.97 / 0.99; 7.79 / 10.15 / 10.40 N | 0.67 / 0.97 / 0.99; 5.73 / 7.52 / 7.73 N |
+
+Paired against #51 on the same plates, with the new results clipped at 20 N (identical to a 20 N run, since the runs are deterministic): aligned +0.271 ± 0.026; "sealed < 2" −6° / 0° / +6° +0.212 ± 0.017 / +0.240 ± 0.014 / +0.188 ± 0.019. Pick rates are unchanged; the force rises by about 25 %. Wrapping with `t60d_v2` cups was not run.
+
+**Torsion sweep on `t60`** (`experiment_torsion.py --arm t60`, 256 development scenarios, seed 1001, no cups, 90 N tendon, 0.05 ms):
+
+| k_t/k_b | 1.4 | 3 | 10 | 30 | 100 | rigid |
+|---|---|---|---|---|---|---|
+| held | 178 | 192 | 201 | 198 | 200 | 209 |
+| ≥ 1 N | 0.68 | 0.74 | 0.77 | 0.75 | 0.77 | 0.80 |
+| mean pull-off | 2.46 N | 3.17 N | 4.58 N | 4.70 N | 4.80 N | 4.85 N |
+| sideways (x) pulls | 2.59 N | 3.96 N | 6.91 N | 7.23 N | 7.40 N | 7.42 N |
+| vs rigid (log, paired) | −0.735 ± 0.102 | −0.447 ± 0.096 | −0.126 ± 0.083 | −0.152 ± 0.071 | −0.111 ± 0.072 | 0 |
+| share of the gap closed | 0 | 0.39 | 0.83 | 0.79 | 0.85 | 1 |
+
+- Half of the loss is recovered at k_t/k_b ≈ 4.0 and 80 % at ≈ 9.2 (thin arm: ≈ 8 and ≈ 27). Requirement for the 0.6 arm: ≥ 10.
+- Above 10 the gap to rigid stays at −0.11 to −0.15 and does not shrink. Split by outcome: the rigid arm catches 3–4 % more of the objects after the release (at 100: 17 objects held only by the rigid arm, 8 only by the torsion arm). When both hold, the paired difference is −0.03 to +0.04. The thin arm shows the same pattern at 100 (17 against 9). Because it does not shrink from 10 to 100, this residual is probably not an effect of the torsion compliance, but its cause was not found.
+- Ratio 1000, 70 in-plane scenarios: mean 1.52 N against 2.13 N at 100 and 2.44 N rigid; 22 objects that the rigid arm holds come off, many at 0.01 N, including spheres that every other version holds at 3.3 N. The highest mode of this arm is 80 kHz (25 kHz at 100, 3 kHz at 1.4), so the 0.05 ms step no longer resolves the torsion springs. The ratio-1000 run is not used.
+
+**Dynamics** (`experiment_dynamics.py`; bare arms with torsion 1.4×):
+
+Modes of the straight arm (gravity off, tendons slack), frequency (damping ratio):
+
+| Arm | Mass | Bending modes 1–3 | Torsion modes 1–2 |
+|---|---|---|---|
+| thin | 199 g | 3.24 (0.52), 10.0 (2.3), 21.3 (5.8) Hz | 41.6 (4.5), 79.8 (10.7) Hz |
+| wider | 298 g | 3.24, 10.0, 21.3 Hz | 40.4, 77.6 Hz |
+| `t60` | 569 g | 3.31 (0.53), 10.3 (2.4), 21.8 (5.9) Hz | 37.0 (4.0), 70.9 (9.5) Hz |
+| `t60d` | 451 g | 3.73 (0.60), 11.6 (2.7), 24.6 (6.7) Hz | 46.6 (5.0), 89.5 (12.0) Hz |
+| `t60k5` | 569 g | 1.91 (0.31), 5.9 (1.4), 12.6 (3.4) Hz | 21.3 (2.3), 40.9 (5.5) Hz |
+
+Stiffness and mass both scale about 3× from the thin arm to `t60`, so their frequencies match. `t60d` has the same stiffness as `t60` and 21 % less mass: 13 % higher frequencies. All modes above the first are overdamped with the upstream damping.
+
+Curl and release (vertical arm, gravity on, no ground; tendon 1 ramped to the wrapping force in 20 ms, held 2.5 s, ramped to 0 in 20 ms; 0.05 ms timestep):
+
+| Arm | Tendon | Curl (sum of joint angles) | 90 % of the curl | Overshoot | Within 2 % after | Peak tip speed | Release: below 10 % after |
+|---|---|---|---|---|---|---|---|
+| thin | 30 N | 544° | 0.133 s | 0.1 % | 0.169 s | 7.69 m/s | 0.361 s |
+| wider | 45 N | 544° | 0.133 s | 0 | 0.169 s | 7.71 m/s | 0.363 s |
+| `t60` | 90 N | 544° | 0.133 s | 0 | 0.172 s | 7.84 m/s | 0.366 s |
+| `t60d` | 90 N | 543° | 0.133 s | 0 | 0.180 s | 8.48 m/s | 0.365 s |
+| `t60k5` | 30 N | 554° | 0.153 s | 3.4 % | 0.288 s | 5.52 m/s | 0.275 s |
+
+With damping and stiffness in the same ratio at every joint, the curl is set by that ratio, not by the mass: all arms with scaled damping curl alike, and `t60d` is only 8 % faster at the tip. `t60k5` (3× the mass per stiffness) overshoots. Since the damping is the uncalibrated upstream default, the inertia benefit of the hexagonal cross-section cannot be judged from this; it needs the measured damping (protocol A2, step test).
+
+Plate held during base acceleration pulses (96 final-test plates, seed 2027; aligned single try with the arm's counter-tension; then the table is taken out of collision and the base makes one pulse: 20 ms ramp, 200 ms hold, 20 ms ramp down, 0.3 s rest; applied as an inertial force m·A on every link, cup and the plate; failure = 10 mm slip relative to the sealed cups; the largest surviving level of 1, 2, 3.5, 5, 7.5, 11, 17, 25, 38, 57, 85, 128, 192 m/s² by bisection from the same lifted state). Share of plates that stay on, by pulse direction in the plate frame:
+
+| Arm, layout | Direction | 2 / 5 / 11 / 25 / 57 m/s² | Median limit | Median static pull-off / plate mass | Median tip motion at the limit |
+|---|---|---|---|---|---|
+| thin, `std` | normal | 1.00 / 1.00 / 0.85 / 0.17 / 0.04 | 11 m/s² | 91 m/s² | 63 mm |
+| | along the arm | 1.00 / 0.96 / 0.94 / 0.92 / 0.75 | 57 m/s² | 99 m/s² | 18 mm |
+| | across the arm | 0.96 / 0.95 / 0.94 / 0.90 / 0.62 | 57 m/s² | 92 m/s² | 2 mm |
+| `t60d`, `t60d_v2` | normal | 1.00 / 1.00 / 0.97 / 0.32 / 0.09 | 17 m/s² | 236 m/s² | 69 mm |
+| | along the arm | 1.00 / 0.98 / 0.97 / 0.97 / 0.97 | 192 m/s² | 271 m/s² | 25 mm |
+| | across the arm | 1.00 / 0.97 / 0.97 / 0.97 / 0.97 | 192 m/s² | 229 m/s² | 3 mm |
+| `t60`, `t60` | normal | 1.00 / 1.00 / 0.98 / 0.59 / 0.08 | 25 m/s² | 462 m/s² | 92 mm |
+| | along the arm | 1.00 / 0.99 / 0.97 / 0.97 / 0.97 | 192 m/s² | 460 m/s² | 17 mm |
+| | across the arm | 1.00 / 0.98 / 0.97 / 0.97 / 0.97 | 192 m/s² | 401 m/s² | 13 mm |
+
+- The normal direction (the plate pulled off the arm, as in a fast lift) is critical. The plates come off at 5–12 % of the acceleration at which the cups would let go if only the plate's inertia loaded them. The arm bends under its own inertia and peels the plate off: the moving part of the arm (all units but the fixed unit 1) weighs 151 g (thin), 342 g (`t60d`) and 431 g (`t60`), against a median plate of 31 g (10–90 %: 19–71 g).
+- `t60` is the most tolerant despite the highest mass, because its cups hold the most. `t60d`'s lower mass does not make up for its weaker grip.
+- About 3 % of the plates slip off at 2–5 m/s² in every direction: plates that were only just held.
+- Not modelled: the vacuum tubes, air drag, the carrier robot's own compliance; the counter-tension stays constant during the pulse.

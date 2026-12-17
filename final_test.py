@@ -22,6 +22,10 @@ Parts (each fits in one sandbox command):
   dev         tune an arm's counter-tension on the DEV plates (seed 7):
               dev --arm t60 --values 3 6 9 12 [--params JSON]
   plates      final plate test of a layout: plates --arm t60 --errors 0 --baseline
+              [--max-force 40]: pull cap (default 20 N as in the 2026-12 runs;
+              other caps are saved as plates_<arm>_cap<N>_<errors>.json)
+  uncap       rerun only the plates that reached the cap, with a higher one:
+              uncap --arm t60 --max-force 40 --to 100
   wrap_cached wrapping at 0.05 ms, cached per case:
               wrap_cached --cases t60_nocups t60_cups t60_passive ...
               (<layout>_cups, <layout>_nocups, <arm>_passive)
@@ -115,28 +119,45 @@ def _one(t):
         _M[t["robot"]] = load_info(t["robot"] + "/robot_info.json")
     if "cal" not in _M:
         _M["cal"] = CupForceModel.load(CAL)
-    test = replace(RANDOM_TEST, wrap_ctrl=0.0, arm_friction=TPU_MU, max_force=20.0)
+    test = replace(RANDOM_TEST, wrap_ctrl=0.0, arm_friction=TPU_MU, max_force=t.get("max_force", 20.0))
     return run_flat(t["xml"], _M[t["robot"]], tilted(t["sc"], t["err"]), _M["cal"], test=test,
                     fc=FlatConfig(**t["fc"]))
 
 
-def run_retry(pool, xml, robot, scen, errors, fc, need=(3, 2)):
-    """All retry attempts for every plate and error; select by sealed-cup count."""
-    tasks = [dict(xml=xml, robot=robot, sc=s, err=e + r, fc=fc) for e in errors for r in RETRY for s in scen]
-    res = list(pool.map(_one, tasks, chunksize=4))
-    n, i, out = len(scen), 0, {}
+def run_retry(pool, xml, robot, scen, errors, fc, need=(3, 2), max_force=20.0):
+    """Retry attempts (rotations RETRY) for every plate and error. For each k in
+    `need`, the attempt used is the first with at least k sealed cups (else the
+    last one). Attempts are run lazily: rotation j only for plates whose earlier
+    attempts all sealed fewer than max(need) cups. Every attempt is an
+    independent run, so this gives the same result as running all of them."""
+    kmax, n = max(need), len(scen)
+    tries = {e: [[] for _ in range(n)] for e in errors}
+    todo = {e: list(range(n)) for e in errors}
+    for r in RETRY:
+        keys = [(e, s) for e in errors for s in todo[e]]
+        if not keys:
+            break
+        res = list(pool.map(_one, [dict(xml=xml, robot=robot, sc=scen[s], err=e + r, fc=fc, max_force=max_force)
+                                   for e, s in keys], chunksize=1))
+        for (e, s), q in zip(keys, res):
+            tries[e][s].append(q)
+        todo = {e: [s for s in todo[e] if tries[e][s][-1]["cups_sealed"] < kmax] for e in errors}
+    out = {}
     for e in errors:
-        tries = [res[i + j * n:i + (j + 1) * n] for j in range(len(RETRY))]
-        i += len(RETRY) * n
-        out[e] = {"tries": tries}
+        out[e] = {}
         for k in need:
             chosen = []
-            for s in range(n):
-                tr = [t[s] for t in tries]
+            for tr in tries[e]:
                 c = next((j for j, q in enumerate(tr) if q["cups_sealed"] >= k), len(tr) - 1)
                 chosen.append(dict(tr[c], attempts=c + 1))
             out[e][f"need{k}"] = chosen
     return out
+
+
+def plate_rows(rows) -> list:
+    """Compact per-plate record of the chosen attempt."""
+    return [dict(picked=r["picked"], pulloff_n=r["pulloff_n"], attempts=r.get("attempts", 1),
+                 cups_sealed=r["cups_sealed"], moved_rel_mm=r["moved_rel_mm"]) for r in rows]
 
 
 def summarize(rows):
@@ -180,52 +201,140 @@ def counter_for(arm_key: str) -> float:
     return json.loads(p.read_text())["chosen"] if p.exists() else 3.0
 
 
-def part_plates(pool, arm, errors, counter, baseline: bool):
+def cap_tag(max_force: float) -> str:
+    """File-name tag of a pull cap; the 2026-12 runs (20 N) have none."""
+    return "" if max_force == 20.0 else f"cap{max_force:g}_"
+
+
+def part_plates(pool, arm, errors, counter, baseline: bool, max_force: float = 20.0):
     robot = layouts()[arm][0]
     xml = xml_for(arm)
     scen = plates(192, SEED, load_info(robot + "/robot_info.json"))
-    res = {"strategy": {}}
+    res = {"strategy": {}, "max_force_n": max_force}
     if baseline:
-        single = list(pool.map(_one, [dict(xml=xml, robot=robot, sc=s, err=0, fc=flat_cfg(counter))
-                                      for s in scen], chunksize=4))
+        single = list(pool.map(_one, [dict(xml=xml, robot=robot, sc=s, err=0, fc=flat_cfg(counter),
+                                           max_force=max_force) for s in scen], chunksize=1))
         nocup = list(pool.map(_one, [dict(xml=f"{robot}/robot.xml", robot=robot, sc=s, err=0, fc=flat_cfg(counter))
                                      for s in scen], chunksize=4))
         res.update(rigid_single_0=summarize(single), no_cups_0=summarize(nocup))
         res["per_plate_rigid_single_0"] = [r["pulloff_n"] for r in single]
-    retry = run_retry(pool, xml, robot, scen, errors, flat_cfg(counter, wrist_k=0.02, lock_after_cups=2))
+        res["plates_rigid_single_0"] = plate_rows(single)
+    retry = run_retry(pool, xml, robot, scen, errors, flat_cfg(counter, wrist_k=0.02, lock_after_cups=2),
+                      max_force=max_force)
     res["strategy"] = {str(e): {k: summarize(v) for k, v in d.items() if k.startswith("need")}
                        for e, d in retry.items()}
     res["per_plate_strategy"] = {str(e): {k: [r["pulloff_n"] for r in v] for k, v in d.items() if k.startswith("need")}
                                  for e, d in retry.items()}
+    res["plates_strategy"] = {str(e): {k: plate_rows(v) for k, v in d.items() if k.startswith("need")}
+                              for e, d in retry.items()}
     res["counter_tendon_n"] = counter
     tag = "_".join(f"{e:+d}" for e in errors)
-    (OUT / f"plates_{arm}_{tag}.json").write_text(json.dumps(res, indent=1))
-    report_plates(arm, res)
+    (OUT / f"plates_{arm}_{cap_tag(max_force)}{tag}.json").write_text(json.dumps(res, indent=1))
+    report_plates(arm, merged(arm, max_force), max_force)
 
 
-def merged(arm):
-    res = {"strategy": {}}
-    for p in sorted(OUT.glob(f"plates_{arm}_[+-]*.json")):
+def part_uncap(pool, arm, counter, max_force: float, to: float):
+    """Rerun only the plates that reached the pull cap `max_force` (the chosen
+    attempt, from the per-plate records of part_plates) with the cap `to`.
+    Runs are deterministic, so press, lift and the pull up to the old cap are
+    identical; the other plates keep their values. Saves
+    plates_<arm>_uncap<to>.json with the corrected per-plate pull-offs."""
+    robot = layouts()[arm][0]
+    xml = xml_for(arm)
+    scen = plates(192, SEED, load_info(robot + "/robot_info.json"))
+    res = {"strategy": {}, "rigid": None}
+    for p in sorted(OUT.glob(f"plates_{arm}_{cap_tag(max_force)}[+-]*.json")):
+        r = json.loads(p.read_text())
+        res["rigid"] = r.get("plates_rigid_single_0", res["rigid"])
+        res["strategy"].update(r["plates_strategy"])
+    jobs = {}
+    if res["rigid"] is not None:
+        for i, q in enumerate(res["rigid"]):
+            if q["pulloff_n"] >= max_force - 1e-6:
+                jobs[("rigid", 0, i)] = dict(xml=xml, robot=robot, sc=scen[i], err=0, fc=flat_cfg(counter),
+                                             max_force=to)
+    for e, d in res["strategy"].items():
+        for need, rows in d.items():
+            for i, q in enumerate(rows):
+                if q["pulloff_n"] >= max_force - 1e-6:
+                    rot = RETRY[q["attempts"] - 1]
+                    jobs.setdefault((e, rot, i), dict(xml=xml, robot=robot, sc=scen[i], err=float(e) + rot,
+                                                      fc=flat_cfg(counter, wrist_k=0.02, lock_after_cups=2),
+                                                      max_force=to))
+    keys = list(jobs)
+    new = dict(zip(keys, pool.map(_one, [jobs[k] for k in keys], chunksize=1)))
+
+    def fix(rows, key):
+        out = []
+        for i, q in enumerate(rows):
+            k = key(i, q)
+            if k in new:
+                if new[k]["cups_sealed"] != q["cups_sealed"] or new[k]["picked"] != q["picked"]:
+                    raise RuntimeError(f"rerun of {k} differs before the pull")
+                q = dict(q, pulloff_n=new[k]["pulloff_n"])
+            out.append(q)
+        return out
+
+    def stat(rows):
+        F = np.array([q["pulloff_n"] for q in rows])
+        return dict(picked=float(np.mean([q["picked"] for q in rows])), mean_f=float(F.mean()),
+                    median_f=float(np.median(F)), p90_f=float(np.quantile(F, 0.9)), max_f=float(F.max()),
+                    capped=float(np.mean(F >= to - 1e-6)), rerun=0)
+
+    out = {"max_force_n": to, "from_cap_n": max_force, "strategy": {}}
+    if res["rigid"] is not None:
+        rows = fix(res["rigid"], lambda i, q: ("rigid", 0, i))
+        out["rigid_single_0"] = dict(stat(rows), rerun=sum(k[0] == "rigid" for k in keys))
+        out["per_plate_rigid_single_0"] = [q["pulloff_n"] for q in rows]
+    for e, d in res["strategy"].items():
+        out["strategy"][e] = {}
+        for need, rows in d.items():
+            fixed = fix(rows, lambda i, q: (e, RETRY[q["attempts"] - 1], i))
+            out["strategy"][e][need] = dict(stat(fixed), per_plate=[q["pulloff_n"] for q in fixed])
+    (OUT / f"plates_{arm}_uncap{to:g}.json").write_text(json.dumps(out, indent=1))
+    print(f"plates, {arm} arm: {len(keys)} runs that reached {max_force:g} N rerun with cap {to:g} N")
+    print("  case                 picked  mean    median  p90     max     still capped")
+    if "rigid_single_0" in out:
+        s = out["rigid_single_0"]
+        print(f"  rigid single, 0 deg  {s['picked']:.2f}    {s['mean_f']:5.2f}   {s['median_f']:5.2f}   "
+              f"{s['p90_f']:5.2f}   {s['max_f']:5.2f}   {s['capped']:.2f}")
+    for e, d in sorted(out["strategy"].items(), key=lambda kv: float(kv[0])):
+        for need in sorted(d):
+            s = d[need]
+            print(f"  {need}, {float(e):+3.0f} deg      {s['picked']:.2f}    {s['mean_f']:5.2f}   {s['median_f']:5.2f}   "
+                  f"{s['p90_f']:5.2f}   {s['max_f']:5.2f}   {s['capped']:.2f}")
+
+
+def merged(arm, max_force: float = 20.0):
+    res = {"strategy": {}, "per_plate_strategy": {}}
+    for p in sorted(OUT.glob(f"plates_{arm}_{cap_tag(max_force)}[+-]*.json")):
         r = json.loads(p.read_text())
         res["strategy"].update(r["strategy"])
-        res.update({k: v for k, v in r.items() if k not in ("strategy", "per_plate_strategy")})
+        res["per_plate_strategy"].update(r.get("per_plate_strategy", {}))
+        res.update({k: v for k, v in r.items() if k not in ("strategy", "per_plate_strategy", "plates_strategy")})
     res["strategy"] = dict(sorted(res["strategy"].items(), key=lambda kv: float(kv[0])))
     return res
 
 
-def report_plates(arm, res):
-    print(f"\nplates, {arm} arm, 192 new plates (seed {SEED}); picked / >=1 N / mean pull-off / attempts")
+def report_plates(arm, res, max_force: float = 20.0):
+    def capped(f):
+        return f"   capped {np.mean(np.asarray(f) >= max_force - 1e-6):.2f}" if f else ""
+    print(f"\nplates, {arm} arm, 192 new plates (seed {SEED}), pull cap {max_force:g} N; "
+          f"picked / >=1 N / mean pull-off / attempts")
     for k in ("no_cups_0", "rigid_single_0"):
         if k not in res:
             continue
         s = res[k]
-        print(f"  {k:<26} {s['picked']:.2f} / {s['held1']:.2f} / {s['mean_f']:.2f} N")
+        cp = capped(res.get("per_plate_rigid_single_0")) if k == "rigid_single_0" else ""
+        print(f"  {k:<26} {s['picked']:.2f} / {s['held1']:.2f} / {s['mean_f']:.2f} N{cp}")
     for need in ("need3", "need2"):
         print(f"  wrist lock@2 + retry while sealed < {need[-1]}:")
         for e, d in res["strategy"].items():
             s = d[need]
+            cp = capped(res["per_plate_strategy"].get(e, {}).get(need))
             print(f"    {float(e):+3.0f} deg: {s['picked']:.2f} / {s['held1']:.2f} / {s['mean_f']:.2f} N / "
-                  f"{s['attempts']:.2f}   (picked if slip < 3 / 10 mm: {s['picked_3mm']:.2f} / {s['picked_10mm']:.2f})")
+                  f"{s['attempts']:.2f}   (picked if slip < 3 / 10 mm: {s['picked_3mm']:.2f} / "
+                  f"{s['picked_10mm']:.2f}){cp}")
 
 
 def wrap_case(name: str):
@@ -350,8 +459,8 @@ def part_wrap(pool):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("part", choices=["dev_wide", "dev", "plates_std", "plates_wide", "plates", "wrap", "wrap_cached",
-                                     "report"])
+    ap.add_argument("part", choices=["dev_wide", "dev", "plates_std", "plates_wide", "plates", "uncap", "wrap",
+                                     "wrap_cached", "report"])
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--errors", type=int, nargs="+", default=None)
     ap.add_argument("--baseline", action="store_true", help="also run no-cups and rigid single try at 0 deg")
@@ -361,14 +470,20 @@ def main() -> None:
     ap.add_argument("--params", default=None, help="dev: JSON layout params to use instead of the arm's layout")
     ap.add_argument("--cases", nargs="*", default=[], help="wrap_cached: e.g. std_nocups std_cups std_v2_cups")
     ap.add_argument("--wrap-dt", type=float, default=5e-5, help="wrap_cached: timestep (s)")
+    ap.add_argument("--max-force", type=float, default=20.0,
+                    help="plates: pull cap (N); 20 = the 2026-12 runs, other caps are saved separately")
+    ap.add_argument("--to", type=float, default=100.0, help="uncap: new cap for the plates that reached --max-force")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if not Path(CAL).exists():
         make_calibration()
     if args.part == "report":
         for arm in layouts():
-            if list(OUT.glob(f"plates_{arm}_[+-]*.json")):
-                report_plates(arm, merged(arm))
+            caps = sorted({20.0} | {float(p.name.split("_cap")[1].split("_")[0])
+                                    for p in OUT.glob(f"plates_{arm}_cap*_[+-]*.json")})
+            for cap in caps:
+                if list(OUT.glob(f"plates_{arm}_{cap_tag(cap)}[+-]*.json")):
+                    report_plates(arm, merged(arm, cap), cap)
         for dt in sorted({float(p.name.split("_dt")[1].split("_n")[0])
                           for p in (OUT / "wrap_cache").glob("*.json")} if (OUT / "wrap_cache").exists() else []):
             report_wrap_cached(dt)
@@ -385,7 +500,10 @@ def main() -> None:
             part_plates(pool, "wide", args.errors or [-6, 0, 6], c, args.baseline)
         elif args.part == "plates":
             # counter-tension tuned per arm on the DEV plates (dev_<arm>.json); 3 N if not tuned
-            part_plates(pool, args.arm, args.errors or [-6, -3, 0, 3, 6], counter_for(args.arm), args.baseline)
+            part_plates(pool, args.arm, args.errors or [-6, -3, 0, 3, 6], counter_for(args.arm), args.baseline,
+                        args.max_force)
+        elif args.part == "uncap":
+            part_uncap(pool, args.arm, counter_for(args.arm), args.max_force, args.to)
         elif args.part == "wrap_cached":
             part_wrap_cached(pool, args.cases, args.wrap_dt)
         else:

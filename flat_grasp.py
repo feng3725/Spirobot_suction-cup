@@ -161,7 +161,14 @@ def plates(n: int, seed: int, info, tilt_err_deg: float = 0.0) -> list:
 
 
 def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None,
-             test=BASE_TEST, fc: FlatConfig = FlatConfig()) -> dict:
+             test=BASE_TEST, fc: FlatConfig = FlatConfig(), probe=None, after_lift=None) -> dict:
+    """One press-lift-pull run. Optional hooks (both None by default):
+    probe(m, d, phase, f, ctx) is called every 50 steps of the pull;
+    after_lift(m, d, step, ctx) replaces the pull once the plate is picked and
+    returns a dict that is added to the result (the pull-off is then 0).
+    ctx: dict with the plate body id, plate normal n, plate weight, the bodies
+    of the sealed cups, an anchor() function (plate position relative to those
+    bodies) and the current number of sealed cups."""
     spec = sc["object"]
     R = _rot(spec["quat"])
     n = R[:, 1]                                   # plate normal, away from the arm
@@ -337,23 +344,34 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
 
     pull = 0.0
     arm_defl = 0.0
+    extra_out = {}
     if picked:
         u = np.asarray(sc["direction"], float)
         b_pull = [cup_body[g] for g, f in held.items() if f > 0] if fc.relative else []
-        p0 = anchor(b_pull)
-        w0 = d.xpos[obj].copy()
-        f = 0.0
-        while f < cfg.max_force:
-            f += cfg.force_rate * dt
-            d.xfrc_applied[obj, :3] = weight * n + f * u
-            step()
-            if not np.all(np.isfinite(d.qpos)):
-                raise RuntimeError("simulation diverged")
-            if 1e3 * np.linalg.norm(anchor(b_pull) - p0) > cfg.slip_mm:
-                break
-        pull = f
-        arm_defl = 1e3 * float(np.linalg.norm(d.xpos[obj] - w0))
-    return {"id": sc["id"], "class": sc["class"], "picked": bool(picked), "pulloff_n": round(pull, 3),
+        ctx = dict(obj=obj, n=n, weight=weight, cup_bodies=b_pull, anchor=anchor, state=state,
+                   cup_geoms=cup_geoms, obj_geoms=obj_geoms, direction=u,
+                   derate=derate if force_model is not None else None)
+        if after_lift is not None:
+            extra_out = after_lift(m, d, step, ctx)
+        else:
+            p0 = anchor(b_pull)
+            w0 = d.xpos[obj].copy()
+            f = 0.0
+            k = 0
+            while f < cfg.max_force:
+                f += cfg.force_rate * dt
+                d.xfrc_applied[obj, :3] = weight * n + f * u
+                step()
+                k += 1
+                if probe is not None and k % 50 == 0:
+                    probe(m, d, "pull", f, ctx)
+                if not np.all(np.isfinite(d.qpos)):
+                    raise RuntimeError("simulation diverged")
+                if 1e3 * np.linalg.norm(anchor(b_pull) - p0) > cfg.slip_mm:
+                    break
+            pull = f
+            arm_defl = 1e3 * float(np.linalg.norm(d.xpos[obj] - w0))
+    return {**extra_out, "id": sc["id"], "class": sc["class"], "picked": bool(picked), "pulloff_n": round(pull, 3),
             "moved_mm": round(moved, 2), "moved_rel_mm": round(moved_rel, 2),
             "plate_travel_at_slip_mm": round(arm_defl, 2),
             "cups_pressed": cups_pressed, "cups_attached": cups_attached,
