@@ -24,6 +24,13 @@ early statements were later corrected; the current results are in
   minimum, taken from a test case of the upstream repository). The design
   tool's default is 0.6 × base width. From 2026-12-12 the 0.2 arm is called
   the thin arm.
+- The torsion sweeps (thin arm 2026-12-11, `t60` 2026-12-16) stopped the
+  wrapping pull at 10 N, the usual cap of the wrapping test. Arms that are
+  stiff in torsion reached it in up to 30 % of the runs, so their pull-off was
+  underestimated and the gap to rigid looked closed from k_t/k_b = 10 on
+  (`t60`). With a 40 N cap (2026-12-18) the requirement is k_t/k_b ≥ 30 on
+  both arms, not ≥ 10 on the 0.6 arm. The final wrapping tests (k_t/k_b = 1.4)
+  never reached 10 N and are not affected.
 - The 2026-12-10 statement that the unit exported "with cone2 = 0" equals the
   simplified unit is wrong: that export also had cone1 = 0, because an empty
   command-line argument was read as 0. The simplified unit is the unit with
@@ -796,3 +803,42 @@ Plate held during base acceleration pulses (96 final-test plates, seed 2027; ali
 - `t60` is the most tolerant despite the highest mass, because its cups hold the most. `t60d`'s lower mass does not make up for its weaker grip.
 - About 3 % of the plates slip off at 2–5 m/s² in every direction: plates that were only just held.
 - Not modelled: the vacuum tubes, air drag, the carrier robot's own compliance; the counter-tension stays constant during the pulse.
+
+### Check of the simulation (2026-12-18)
+
+A review of the state after the push to GitHub. The checks marked "one-off script" were run as inline Python and are not commands in the repository; their results are in `build/` (not tracked).
+
+**Reproducibility from GitHub.** A fresh clone of `feng3725/Spirobot_suction-cup` (with the upstream repository next to it and the object meshes from `objects.py fetch`) rebuilds the four 0.6 arm models (`robot_t60`, `robot_t60d` and their torsion versions) byte for byte. Plate runs (6 plates each of `t60` and `t60d_v2`, 40 N cap) and wrapping runs (8 scenarios each of `t60_nocups` and `t60d_v2_cups`) give pull-offs identical to the saved ones. One defect: `final_test.py` could not start in a clone, because `layouts()` read `std` (#40) and `wide` (#41) from optimisation studies in the untracked `build/`. It now reads every layout from `layouts/recommended.json`, which holds identical values (checked: same keys, order, robot directories and parameters).
+
+**Counter-tension with the final layouts** (one-off script). The 9 N (`t60`) and 6 N (`t60d`) were tuned with layout #51. Rechecked with the final layouts, 96 development plates (seed 7), aligned single try, 40 N cap. Picked / mean pull-off:
+
+| Counter-tension | 4.5 N | 6 N | 7.5 N | 9 N | 10.5 N | 12 N |
+|---|---|---|---|---|---|---|
+| `t60` | – | 0.97 / 17.34 N | 0.99 / 16.88 N | **0.99 / 17.64 N** | 0.86 / 14.32 N | 0.68 / 11.53 N |
+| `t60d_v2` | 0.99 / 10.61 N | **0.99 / 10.71 N** | 0.99 / 9.84 N | – | – | – |
+
+The values in use remain the best.
+
+**Timestep of the dynamic plate test** (one-off script). Normal direction, 96 plates, 0.05 ms against the 0.2 ms used: `t60` the same share of plates at every level (1.00 / 1.00 / 0.98 / 0.59 / 0.08 at 2 / 5 / 11 / 25 / 57 m/s²); thin arm 0.85 → 0.88 at 11 m/s², the rest the same. Per plate, 96–97 % reach the same level and the rest differ by one level. Converged at 0.2 ms.
+
+**Pull cap of the wrapping test.** The wrapping pull stops at 10 N (`RANDOM_TEST.max_force`) and reports 10 N. No run of the final wrapping tests (k_t/k_b = 1.4) reached it (highest 8.3 N), and the timestep checks reached it in at most 8 % of the runs. The torsion sweeps did: share of the 256 runs at 10 N for `t60` 1.4 / 3 / 10 / 30 / 100 / rigid: 0.00 / 0.01 / 0.23 / 0.30 / 0.30 / 0.29 (sideways pulls up to 0.68); thin arm up to 0.09. `experiment_torsion.py --cap 40` reran the runs at the cap with a 40 N cap (289 runs for `t60`, 53 for the thin arm, in chunks saved as they finish; every rerun matched the cached run up to 10 N).
+
+| k_t/k_b | 1.4 | 3 | 10 | 30 | 100 | rigid |
+|---|---|---|---|---|---|---|
+| `t60`, mean pull-off (10 N cap → 40 N cap) | 2.46 → 2.46 N | 3.17 → 3.21 N | 4.58 → 5.19 N | 4.70 → 7.50 N | 4.80 → 8.30 N | 4.85 → 8.63 N |
+| `t60`, sideways pulls, 40 N cap | 2.59 N | 3.96 N | 8.34 N | 13.84 N | 15.60 N | 16.38 N |
+| `t60`, vs rigid (log, paired), 40 N cap | −0.951 ± 0.111 | −0.660 ± 0.104 | −0.293 ± 0.088 | −0.186 ± 0.075 | −0.117 ± 0.077 | 0 |
+| `t60`, share of the gap closed | 0 | 0.31 | 0.69 | 0.80 | 0.88 | 1 |
+| thin, mean pull-off (10 N cap → 40 N cap) | 0.52 → 0.52 N | 0.70 → 0.70 N | 1.13 → 1.13 N | 1.80 → 1.92 N | 2.03 → 2.74 N | 2.05 → 3.13 N |
+| thin, sideways pulls, 40 N cap | 0.55 N | 0.88 N | 1.84 N | 3.70 N | 5.70 N | 6.56 N |
+| thin, vs rigid (log, paired), 40 N cap | −0.751 ± 0.102 | −0.534 ± 0.088 | −0.369 ± 0.083 | −0.170 ± 0.069 | −0.090 ± 0.062 | 0 |
+| thin, share of the gap closed | 0 | 0.29 | 0.51 | 0.77 | 0.88 | 1 |
+
+- Half of the loss is recovered at k_t/k_b ≈ 5.5 (`t60`) and ≈ 9.6 (thin), 80 % at ≈ 29 and ≈ 41. The 2026-12-16 conclusion "≥ 10 is enough on the 0.6 arm" was an artefact of the cap; the requirement is ≥ 30 on both arms, and ≥ 100 behaves as rigid.
+- The "residual gap at 10–100 that does not shrink" (2026-12-16) was also mostly the cap: with 40 N the gap shrinks steadily. The held counts (201 / 198 / 200 against 209 rigid) do not depend on the cap.
+- With 40 N, 1–4 % of the runs still reach the cap. Counting them as 100 N changes the comparisons with rigid by at most −0.03 and the shares closed by at most 0.02.
+- Rigid against 1.4, the mean wrapping force differs by 3.5× on `t60` and 6× on the thin arm (earlier, with the cap: 2× and 4×).
+
+**Timestep at high torsion stiffness** (one-off script). `t60` at k_t/k_b = 100, 48 scenarios, 40 N cap: 0.05 ms against 0.025 ms +0.008 ± 0.191 in log pull-off, mean pull-off 7.87 against 6.96 N, held 34 against 35. No bias, but 12 of the 48 single runs differ by more than 0.5 in log: single runs at high torsion stiffness are sensitive to small numerical differences, and only averages over many scenarios are meaningful. The paired comparisons of the sweep (same timestep, 256 scenarios) include this scatter in their SE.
+
+**Not changed by the check:** the final wrapping and plate tests, the layout choices, the dynamic test. The layout searches used a 20 N cap, which the two-row `t60` layouts reached in 12–19 % of the validation pulls; this can only have understated their advantage over one row, so the choice of `t60` is not affected.

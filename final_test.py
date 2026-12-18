@@ -47,7 +47,6 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
-import optuna
 
 from build_robot import load_info
 from calibration import CupForceModel
@@ -91,18 +90,13 @@ def make_calibration() -> None:
 
 
 def layouts():
-    """std = #40 and wide = #41 (the designs of the 2026-12-10 final test); any
-    further entry in layouts/recommended.json (e.g. std_v2) is added, on the
-    standard or wider torsion arm according to its name."""
-    best = json.loads(Path("build/opt_flat_search/candidates.json").read_text())["old #40 (GP s0)"]
-    wide = optuna.load_study(study_name="flat_t30", storage="sqlite:///build/opt_flat_t30/study.db").trials[41].params
-    out = {"std": (STD, best), "wide": (WIDE, wide)}
-    rec = Path("layouts/recommended.json")
-    if rec.exists():
-        for k, v in json.loads(rec.read_text()).items():
-            if k not in out:
-                out[k] = (ARMS[arm_of(k)][0], v["params"])
-    return out
+    """Layout key -> (torsion-compliant robot dir, layout params), from
+    layouts/recommended.json; the prefix of a key selects its arm (ARMS).
+    Until 2026-12-18, std (#40) and wide (#41) were read from the optimisation
+    studies in build/ (opt_flat_search, opt_flat_t30), which are not in the
+    repository; recommended.json holds the same values."""
+    rec = json.loads(Path("layouts/recommended.json").read_text())
+    return {k: (ARMS[arm_of(k)][0], v["params"]) for k, v in rec.items()}
 
 
 def xml_for(arm: str) -> str:

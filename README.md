@@ -83,7 +83,7 @@ measured relative to the sealed cups.
    Pick rates are similar on all arms; `t60` holds 3.4× the force of the thin
    arm and 1.7× that of `t60d`. With the 40 N cap, 1–4 % of the pulls reach
    the cap. With a 100 N cap, the aligned single try gives a mean of 19.0 N
-   (median 16.6 N, 90th percentile 28.7 N) on `t60` and 11.3 N (median 9.5 N)
+   (median 16.5 N, 90th percentile 28.7 N) on `t60` and 11.3 N (median 9.5 N)
    on `t60d`. Pulls above 40 N are shear pulls towards the base, in which the
    plate's edge catches on the step to the next, larger unit; the arm's shape
    holds these plates, not the cups. The force beyond the plate weight is
@@ -124,23 +124,22 @@ measured relative to the sealed cups.
    −0.015 ± 0.035).
 
 6. **Wrapping needs joints that are much stiffer in torsion than a thin
-   elastic layer; the 0.6 arm needs less than the thin arm**
-   (`experiment_torsion.py`, 256 development scenarios, no cups). Mean
-   pull-off against k_t/k_b:
+   elastic layer, on both arms** (`experiment_torsion.py`, 256 development
+   scenarios, no cups, pull cap 40 N). Mean pull-off against k_t/k_b:
 
    | k_t/k_b | 1.4 | 3 | 10 | 30 | 100 | rigid | half the loss recovered at | 80 % at |
    |---|---|---|---|---|---|---|---|---|
-   | thin arm | 0.52 N | 0.70 N | 1.13 N | 1.80 N | 2.03 N | 2.05 N | ≈ 8 | ≈ 27 |
-   | `t60` | 2.46 N | 3.17 N | 4.58 N | 4.70 N | 4.80 N | 4.85 N | ≈ 4 | ≈ 9 |
+   | thin arm | 0.52 N | 0.70 N | 1.13 N | 1.92 N | 2.74 N | 3.13 N | ≈ 10 | ≈ 41 |
+   | `t60` | 2.46 N | 3.21 N | 5.19 N | 7.50 N | 8.30 N | 8.63 N | ≈ 5.5 | ≈ 29 |
 
    The loss is mostly in sideways pulls (out of the bending plane): `t60` holds
-   2.59 N sideways at 1.4 and 7.42 N rigid. On `t60` the remaining gap to rigid
-   at 10–100 (−0.11 to −0.15 in log pull-off, 1.5–2 SE) does not shrink with
-   the ratio. It comes from 3–4 % of the objects, which the rigid arm catches
-   after the release and the torsion arms drop; when both hold, the pull-off
-   is the same. Plates are almost unaffected by torsion (thin arm). All
-   wrapping numbers in results 1 and 5 assume the pessimistic 1.4; with
-   torsion-stiff joints `t60` wraps about twice as strongly.
+   2.59 N sideways at 1.4 and 16.4 N rigid. Plates are almost unaffected by
+   torsion (thin arm). All wrapping numbers in results 1 and 5 assume the
+   pessimistic 1.4; at k_t/k_b = 30 `t60` wraps 3× as strongly (7.5 against
+   2.5 N), rigid 3.5×. The first version of this sweep stopped the pull at the
+   wrapping test's usual 10 N, which the stiff arms reached in up to 30 % of
+   the runs. It showed `t60` close to rigid from k_t/k_b = 10 on, which was
+   wrong (corrected 2026-12-18, see `docs/history.md`).
 
 7. **Fast moves with a plate: the arm's own inertia, not the plate's, pulls
    the plate off** (`experiment_dynamics.py`, 96 plates). After an aligned
@@ -169,7 +168,7 @@ measured relative to the sealed cups.
 | Item | Choice |
 |---|---|
 | Arm | two-cable SpiRob with the design tool's defaults: unit thickness 0.6 × base width, cone1 5°. cone2 = 0 (`t60`) is stronger in both modes; the default cone2 = 15° (`t60d`) is lighter and takes one row of cups. Tendon force about 90 N, so size the motor and cable for at least 100 N |
-| Joint torsion stiffness | k_t/k_b ≥ 10 on the 0.6 arm (≥ 30 on the thin arm). A full-width thin elastic layer gives about 1.4. Splitting it into two strips near the side faces gives roughly 12 (c/ℓ)² (c = strip distance from the arm axis, ℓ = free strip length; thin-beam estimate) without changing the curling stiffness. The 0.6 arm's units are 3× thicker, so the strips can sit 3× further from the axis, which gives 9× the ratio for the same strip length |
+| Joint torsion stiffness | k_t/k_b ≥ 30 (on `t60` the mean wrapping force is then 13 % below rigid; ≥ 100 behaves as rigid). A full-width thin elastic layer gives about 1.4. Splitting it into two strips near the side faces gives roughly 12 (c/ℓ)² (c = strip distance from the arm axis, ℓ = free strip length; thin-beam estimate) without changing the curling stiffness. The 0.6 arm's units are 3× thicker, so the strips can sit 3× further from the axis, which gives 9× the ratio for the same strip length |
 | Cups, `t60` | 14 cups in two rows on units 1–7, the rows touching at the mid-plane; diameter 0.27 × base width on unit 1 (22.6 mm, about the length of the inner face), shrinking in proportion to unit size (exponent 1.01) to 13.0 mm on unit 7; protrusion 0.034 × diameter (0.44–0.77 mm) |
 | Cups, `t60d` (`t60d_v2`) | 12 cups in one row on units 1–12: 22.6 mm on unit 1, shrinking in proportion to unit size to 8.2 mm on unit 12, so every cup is about as long as its face; protrusion 0.036 × diameter (0.29–0.81 mm) |
 | Vacuum | one manifold, pump about 4 L/min free air, regulated to 60 kPa; a **0.15 mm orifice per cup** (one open cup then leaks 0.13 L/min; with 4 of 14 cups sealed the manifold holds 54 kPa); hold the press at least 0.6 s, as simulated (the 22.6 mm cup needs about 0.47 s to evacuate) |
@@ -197,11 +196,11 @@ widths before fitting the cups.
 | Shared vacuum line without restrictors (thin arm) | no plate picked; 0.4 mm orifices 0.62; 0.25 mm 0.87; 0.15 mm 0.89 (= ideal) |
 | Vacuum line with more cups (line model, 4 L/min pump) | 4 sealed of 12 cups: 59 kPa; of 14: 54 kPa; of 24: 32 kPa (54 kPa with an 8 L/min pump) |
 | Cups hanging over a plate edge (thin arm) | small effect (mean pull-off 4.17 → 3.84 N) |
-| Arm gravity and counter-tension (96 development plates) | thin arm: sag drops pick-up to 0.78, 3 N restores 0.98, 6 N or more bends the arm away. `t60`: see result 3. `t60d`: 3 / 4.5 / 6 / 9 / 12 N give 0.80 / 0.96 / 0.99 / 0.89 / 0.49 picked |
-| Torsion stiffness sweep (`experiment_torsion.py`, 256 scenarios, 0.05 ms) | k_t/k_b 1.4 / 3 / 10 / 30 / 100 against rigid, log pull-off: thin arm −0.69 / −0.48 / −0.31 / −0.12 / −0.08, `t60` −0.74 / −0.45 / −0.13 / −0.15 / −0.11 (SE 0.06–0.10). At 1000 (`t60`, 70 scenarios) the simulation is not reliable: the arm drops objects that every other version holds |
+| Arm gravity and counter-tension (96 development plates) | thin arm: sag drops pick-up to 0.78, 3 N restores 0.98, 6 N or more bends the arm away. `t60`: see result 3. `t60d`: 3 / 4.5 / 6 / 9 / 12 N give 0.80 / 0.96 / 0.99 / 0.89 / 0.49 picked. These values were tuned with layout #51; rechecked with the final layouts (40 N cap): `t60` 6 / 7.5 / 9 / 10.5 / 12 N give 0.97 / 0.99 / 0.99 / 0.86 / 0.68 picked (9 N has the highest mean, 17.6 N), `t60d_v2` 4.5 / 6 / 7.5 N give 0.99 each (6 N highest mean, 10.7 N) |
+| Torsion stiffness sweep (`experiment_torsion.py --cap 40`, 256 scenarios, 0.05 ms) | k_t/k_b 1.4 / 3 / 10 / 30 / 100 against rigid, log pull-off: thin arm −0.75 / −0.53 / −0.37 / −0.17 / −0.09, `t60` −0.95 / −0.66 / −0.29 / −0.19 / −0.12 (SE 0.06–0.11). 1–4 % of the runs still reach 40 N; counting them as 100 N changes these by at most −0.03. With the usual 10 N cap, `t60` rigid reached the cap in 29 % of the runs (67 % of the sideways pulls). At 1000 (`t60`, 70 scenarios) the simulation is not reliable: the arm drops objects that every other version holds |
 | Pull cap on plates (`final_test.py plates --max-force 40`, `uncap --to 100`) | aligned single try, mean pull-off with a 20 / 40 / 100 N cap: `t60` 15.2 / 17.6 / 19.0 N, `t60d_v2` – / 10.4 / 11.3 N, thin 4.7 / 5.1 / – N. Runs are deterministic: up to the old cap, press, lift and pull are identical |
 | Layout search on `t60d` (`opt_flat.py --final --rows-max 2`, 48 trials) | best: a start point, #51 with cups proportional to unit size (p 1.0 instead of 1.53); +0.247 ± 0.022 against #51 on 192 development plates, mean pull-off 9.5 vs 7.6 N, picked 0.99 both. The GP's best (p 1.19) gave +0.15. Two rows do not fit on the 25 mm band (picked 0.22). Final test, paired against #51 on the same plates: +0.19 to +0.27 at every error with the "sealed < 2" rule |
-| Timestep (`experiment_timestep.py`) | with torsion joints, wrapping at 0.2 ms is not converged (−0.17 to −0.33 in log pull-off against 0.025 ms); 0.05 ms is within ±0.04 on the thin arm and −0.017 ± 0.075 on `t60`. Plates at 0.2 ms: −0.08 ± 0.07 (thin arm) |
+| Timestep (`experiment_timestep.py`) | with torsion joints, wrapping at 0.2 ms is not converged (−0.17 to −0.33 in log pull-off against 0.025 ms); 0.05 ms is within ±0.04 on the thin arm and −0.017 ± 0.075 on `t60`. `t60` at k_t/k_b = 100 (48 scenarios, 40 N cap): +0.008 ± 0.191; no bias, but single runs scatter (12 of 48 differ by more than 0.5 in log), so only averages over many scenarios are meaningful there. Plates at 0.2 ms: −0.08 ± 0.07 (thin arm). Dynamic plate test at 0.2 ms against 0.05 ms (96 plates): the same share of plates stays on at every level, ±0.03 |
 | Layout search on `t60` (`opt_flat.py --final --rows-max 2`, 48 trials) | 9 of the 10 best trials use two rows, all with the cup size at its upper bound (0.27 × base width, which on two rows is the face length). Trial 40 beat #51 in one row by +0.241 ± 0.104 on 192 development plates (2.3 SE; adopted by the rule "> 2 SE"): mean pull-off 11.2 vs 7.1 N, but single-try pick rate under a random ±6° error 0.92 vs 0.97 |
 | Re-optimisation under the final conditions (`opt_flat.py --final`) | thin arm: #40 stays (best rival −0.040 ± 0.048); wider arm: #51 beats the earlier #41 by +0.264 ± 0.039 on 192 development plates |
 | Dynamics (`experiment_dynamics.py`) | straight-arm modes (gravity off): first bending mode thin 3.24, `t60` 3.31, `t60d` 3.73 Hz; first torsion mode 41.6 / 37.0 / 46.6 Hz. Curl with the wrapping tendon force ramped in 20 ms: 90 % in 0.133 s, peak tip speed 7.7 / 7.8 / 8.5 m/s; release to 10 % of the curl in 0.36 s on all three |
@@ -219,11 +218,12 @@ The procedures are in `experiments/README.md`.
    the 0.6 arm. Wrapping pull-off scales with the tendon force at a fixed curl,
    so the stiffness sets both the motor size and the predicted wrapping force.
    The damping sets the curl speed and part of the dynamic result (A1, A2).
-2. **Torsion stiffness of a printed joint (k_t/k_b).** Wrapping forces depend
-   on it by 2× on the 0.6 arm and 4× on the thin arm. On the 0.6 arm the effect
-   is small above about 10. Between 1.4 and 10, every 10× in the ratio about
-   doubles the predicted wrapping force, so an error of 2× in the measured
-   ratio shifts the prediction by about 25 %.
+2. **Torsion stiffness of a printed joint (k_t/k_b).** The mean wrapping force
+   depends on it by 3.5× on the 0.6 arm and 6× on the thin arm (rigid against
+   1.4). On the 0.6 arm it is 13 % below rigid at 30 and 4 % at 100. Between 3
+   and 30, every 10× in the ratio multiplies the predicted mean wrapping force
+   by about 2.3 (thin arm 2.7), so an error of 2× in the measured ratio shifts
+   the prediction by about 30 %.
 3. **One active cup:** pull-off against diameter (up to 22.6 mm), tilt
    (0–30°), preload and vacuum level, on the plate materials of interest. The
    FEM gives the shape; the passive FEM was 3× too strong against the one
@@ -291,6 +291,8 @@ python experiment_torsion.py --arm t60 --ratios 3                        # chunk
 python experiment_torsion.py --arm t60 --ratios 10                       # call resumes
 python experiment_torsion.py --arm t60 --ratios 30
 python experiment_torsion.py --arm t60 --ratios 100
+python experiment_torsion.py --arm std --cap 40 --chunk 16 --budget 1150 # rerun the runs at the 10 N cap with 40 N;
+python experiment_torsion.py --arm t60 --cap 40 --chunk 16 --budget 1150 # repeat each until the table prints
 python experiment_timestep.py --arms t60 --dts 5e-5 2.5e-5 --out build/timestep/wrap_t60.json
 # counter-tension on development plates (each part fits in 25 min on 8 cores)
 python final_test.py dev_wide
@@ -325,9 +327,13 @@ python final_test.py report
 python experiments/cup_table.py --layout t60
 ```
 
-The final test reads `std` and `wide` from the optimisation studies in
-`build/` (`opt_flat_search`, `opt_flat_t30`) and every other layout from
-`layouts/recommended.json`. How the studies were run is in `docs/history.md`.
+The final test reads all layouts from `layouts/recommended.json`. The
+optimisation studies that produced them are not in the repository (they are in
+`build/`, which is not tracked); how they were run is in `docs/history.md`.
+The simulation results in `build/` are not tracked either, so checking a
+number means rerunning its command. The commands above were checked from a
+fresh clone on 2026-12-18: the arm models are rebuilt byte for byte, and
+plate and wrapping runs give results identical to the saved ones.
 FEM: separate environment, `pip install -r fem/requirements.txt`, then
 `python fem/run_cases.py lowpre` (repeat until all cases are finished).
 
