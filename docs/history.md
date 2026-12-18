@@ -686,6 +686,7 @@ All strategy rows use the compliant wrist that locks at 2 sealed cups.
 - `flat_grasp.run_flat`: optional hooks `probe` (called during the pull) and `after_lift` (replaces the pull once the plate is picked). Default behaviour unchanged.
 - `experiment_torsion.py`: arm `t60` (90 N tendon), and each ratio runs in saved chunks of `--chunk` scenarios, so an interrupted call resumes. Two commands were interrupted from outside during this work; one of them (ratios 30 and 100 together, about 46 min) was also longer than the 25-min limit per command.
 - New `experiment_dynamics.py` (modes, step, shake).
+- `final_test.py wrap_cached --chunk N --budget S`: each wrapping case runs in chunks of N scenarios that are saved as they finish, and a chunk is only started if it is expected to end within S seconds of the start of the call. Long cases then take several calls that each end cleanly, instead of one call that is killed by the time limit.
 
 **Pull cap on plates.** 192 final-test plates, aligned single try, pull cap 20 / 40 / 100 N. Picked / mean pull-off / share of pulls at the cap:
 
@@ -732,7 +733,9 @@ Final test of `t60d_v2` (192 plates, seed 2027, 40 N cap). Picked / ≥ 1 N / me
 | retry while sealed < 2, −6° / 0° / +6° | 0.87 / 1.00 / 0.99; 9.87 / 10.37 / 9.67 N; 1.78 / 1.66 / 1.96 | 0.86 / 1.00 / 0.99; 7.23 / 7.66 / 7.57 N |
 | retry while sealed < 3, −6° / 0° / +6° | 0.67 / 0.97 / 0.99; 7.79 / 10.15 / 10.40 N | 0.67 / 0.97 / 0.99; 5.73 / 7.52 / 7.73 N |
 
-Paired against #51 on the same plates, with the new results clipped at 20 N (identical to a 20 N run, since the runs are deterministic): aligned +0.271 ± 0.026; "sealed < 2" −6° / 0° / +6° +0.212 ± 0.017 / +0.240 ± 0.014 / +0.188 ± 0.019. Pick rates are unchanged; the force rises by about 25 %. Wrapping with `t60d_v2` cups was not run.
+Paired against #51 on the same plates, with the new results clipped at 20 N (identical to a 20 N run, since the runs are deterministic): aligned +0.271 ± 0.026; "sealed < 2" −6° / 0° / +6° +0.212 ± 0.017 / +0.240 ± 0.014 / +0.188 ± 0.019. Pick rates are unchanged; the force rises by about 25 %.
+
+Wrapping with `t60d_v2` cups (2026-12-17; 256 final-test scenarios, seed 2027, 0.05 ms; `final_test.py wrap_cached --cases t60d_v2_cups --chunk 64 --budget 1150`, two calls of 17 and 6 min): held 150/256, ≥ 1 N 0.57, mean 1.93 N; against `t60d` without cups −0.026 ± 0.033, against #51 −0.015 ± 0.035. The larger distal cups touch more often (cups touching per held object 0.97 against 0.77 with #51; at least one cup on 49 % against 36 % of the held objects), but the pull-off does not change. `t60` cups touch 0.07 per held object, because its cups sit on units 1–7, which wrapped objects rarely reach. Before the run, 8 scenarios of `t60d_cups` were rerun as a chunk and matched the cached results exactly.
 
 **Torsion sweep on `t60`** (`experiment_torsion.py --arm t60`, 256 development scenarios, seed 1001, no cups, 90 N tendon, 0.05 ms):
 

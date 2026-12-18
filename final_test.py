@@ -28,6 +28,8 @@ Parts (each fits in one sandbox command):
               uncap --arm t60 --max-force 40 --to 100
   wrap_cached wrapping at 0.05 ms, cached per case:
               wrap_cached --cases t60_nocups t60_cups t60_passive ...
+              [--chunk 64 --budget 1000]: save every 64 scenarios and stop
+              before the time budget; call again to resume
               (<layout>_cups, <layout>_nocups, <arm>_passive)
   report      print the summary tables from the saved results
   dev_wide, plates_std, plates_wide, wrap: the 2026-12-10 runs, kept so they
@@ -39,6 +41,7 @@ import argparse
 import json
 import math
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -350,10 +353,17 @@ def wrap_case(name: str):
     return robot, u, kind, key
 
 
-def part_wrap_cached(pool, cases, dt: float, n: int = 256):
+def part_wrap_cached(pool, cases, dt: float, n: int = 256, chunk: int = 0, budget_s: float = 0.0):
     """Wrapping in the final conditions at timestep dt. Every case is cached in
     build/final/wrap_cache, so the cases can be run over several calls; the
-    report covers every cached case at this dt."""
+    report covers every cached case at this dt.
+
+    chunk > 0: each case runs in chunks of `chunk` scenarios, and every
+    finished chunk is saved (<case>_dt.._n.._part<first>.json), so an
+    interrupted call resumes. Each scenario is an independent run, so the
+    result does not depend on the chunking. budget_s > 0: a chunk is only
+    started if it is expected (from the previous chunk) to end within
+    budget_s of the start of the call; call again to continue."""
     cdir = OUT / "wrap_cache"
     cdir.mkdir(exist_ok=True)
     path = lambda c: cdir / f"{c}_dt{dt:g}_n{n}.json"  # noqa: E731
@@ -364,7 +374,8 @@ def part_wrap_cached(pool, cases, dt: float, n: int = 256):
         cal = asdict(CupForceModel.load(CAL))
         pcal = asdict(CupForceModel.load(PASSIVE_CAL))
         lay = layouts()
-        jobs = []
+        size = chunk if chunk > 0 else n
+        t_start, last = time.time(), 0.0
         for c in todo:
             robot, u, kind, key = wrap_case(c)
             t = replace(RANDOM_TEST, arm_friction=TPU_MU, gravity=9.81, timestep=dt, wrap_ctrl=u)
@@ -374,11 +385,24 @@ def part_wrap_cached(pool, cases, dt: float, n: int = 256):
                 layout, cc = asdict(layout_from_params({**WRAP_REF, "lip_ratio": 0.02}, 30.0)), pcal
             else:
                 layout, cc = None, None
-            jobs.append(dict(number=f"final_wrap_{c}", layout=layout, robot_dir=robot, work_dir=str(OUT),
-                             test=asdict(t), scenarios=scen, calibration=cc, keep_xml=layout is None,
-                             objective="log", success_n=1.0))
-        for c, r in zip(todo, evaluate_many(pool, jobs)):
-            path(c).write_text(json.dumps(r["scenarios"]))
+            job = dict(layout=layout, robot_dir=robot, work_dir=str(OUT), test=asdict(t), calibration=cc,
+                       keep_xml=layout is None, objective="log", success_n=1.0)
+            parts = [path(c).with_name(f"{path(c).stem}_part{c0}.json") for c0 in range(0, n, size)]
+            for c0, p in zip(range(0, n, size), parts):
+                if p.exists():
+                    continue
+                if budget_s > 0 and time.time() - t_start + last > budget_s:
+                    done = sum(q.exists() for q in parts)
+                    print(f"  {c}: time budget reached, {done}/{len(parts)} chunks saved; call again to continue")
+                    return
+                t0 = time.time()
+                r = evaluate_many(pool, [dict(job, number=f"final_wrap_{c}_{c0}", scenarios=scen[c0:c0 + size])])
+                p.write_text(json.dumps(r[0]["scenarios"]))
+                last = time.time() - t0
+                print(f"  {c}: scenarios {c0}-{min(c0 + size, n) - 1} done in {last:.0f} s", flush=True)
+            path(c).write_text(json.dumps([x for p in parts for x in json.loads(p.read_text())]))
+            for p in parts:
+                p.unlink()
     report_wrap_cached(dt, n)
 
 
@@ -470,6 +494,9 @@ def main() -> None:
     ap.add_argument("--params", default=None, help="dev: JSON layout params to use instead of the arm's layout")
     ap.add_argument("--cases", nargs="*", default=[], help="wrap_cached: e.g. std_nocups std_cups std_v2_cups")
     ap.add_argument("--wrap-dt", type=float, default=5e-5, help="wrap_cached: timestep (s)")
+    ap.add_argument("--chunk", type=int, default=0, help="wrap_cached: scenarios per saved chunk (0 = whole case)")
+    ap.add_argument("--budget", type=float, default=0.0,
+                    help="wrap_cached: stop before a chunk that would end after this many seconds (0 = no limit)")
     ap.add_argument("--max-force", type=float, default=20.0,
                     help="plates: pull cap (N); 20 = the 2026-12 runs, other caps are saved separately")
     ap.add_argument("--to", type=float, default=100.0, help="uncap: new cap for the plates that reached --max-force")
@@ -505,7 +532,7 @@ def main() -> None:
         elif args.part == "uncap":
             part_uncap(pool, args.arm, counter_for(args.arm), args.max_force, args.to)
         elif args.part == "wrap_cached":
-            part_wrap_cached(pool, args.cases, args.wrap_dt)
+            part_wrap_cached(pool, args.cases, args.wrap_dt, chunk=args.chunk, budget_s=args.budget)
         else:
             part_wrap(pool)
 

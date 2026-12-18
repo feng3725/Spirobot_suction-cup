@@ -118,8 +118,10 @@ measured relative to the sealed cups.
    tilt derating. The arm touches objects mostly on the edges of its units, at
    angles at which cups do not seal. The plate layouts do not hurt wrapping:
    thin +0.028 ± 0.020, wider +0.018 ± 0.020, `t60` −0.036 ± 0.034, `t60d`
-   with #51 −0.010 ± 0.027. The new `t60d_v2` layout (larger distal cups) was
-   not checked for wrapping.
+   with #51 −0.010 ± 0.027, `t60d` with `t60d_v2` −0.026 ± 0.033. The larger
+   distal cups of `t60d_v2` touch more often (at least one cup on 49 % of the
+   held objects, #51 on 36 %), but do not change the pull-off (against #51
+   −0.015 ± 0.035).
 
 6. **Wrapping needs joints that are much stiffer in torsion than a thin
    elastic layer; the 0.6 arm needs less than the thin arm**
@@ -256,7 +258,7 @@ The procedures are in `experiments/README.md`.
 | `flat_grasp.py` | plates: table press, lift, pull; wrist, lock, rim check, vacuum line, arm gravity |
 | `objects.py`, `scene_objects.py`, `scenarios.py` | EGAD/YCB meshes, object specs, random scenarios (train/test object pools) |
 | `optimize.py`, `opt_flat.py` | layout optimisation (Optuna GP / CMA-ES) for wrapping and plates; `opt_flat.py --final` uses the final conditions, `--rows-max 2` adds two-row layouts |
-| `final_test.py` | final test of the recommended designs (this README's main results); `--max-force` sets the pull cap, `uncap` reruns the capped plates with a higher one |
+| `final_test.py` | final test of the recommended designs (this README's main results); `--max-force` sets the pull cap, `uncap` reruns the capped plates with a higher one, `wrap_cached --chunk --budget` runs wrapping in resumable chunks |
 | `experiment_torsion.py`, `experiment_timestep.py` | torsion requirement (thin arm and `t60`, resumable in chunks); timestep convergence |
 | `experiment_dynamics.py` | modes, curl and release, plate held during base acceleration pulses |
 | `experiment_*.py` (others) | the development experiments (see `docs/history.md`) |
@@ -318,6 +320,7 @@ python experiment_dynamics.py shake --arm t60                            # also 
 python final_test.py wrap_cached --cases std_nocups                      # also std_cups, wide_nocups, wide_v2_cups,
                                                                          # t60_nocups, t60_cups, t60_passive,
                                                                          # t60d_nocups, t60d_cups, t60k5_nocups
+python final_test.py wrap_cached --cases t60d_v2_cups --chunk 64 --budget 1150   # resumable; call again until done
 python final_test.py report
 python experiments/cup_table.py --layout t60
 ```
