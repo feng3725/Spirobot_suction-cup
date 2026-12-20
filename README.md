@@ -45,6 +45,9 @@ measured relative to the sealed cups. Further switches (gas dynamics of the
 supply, a real seal-count sensor, an imperfect wrist lock, seal loss when the
 lip slides, cable friction in the holes, the tool's thickness taper) were
 added after an external review and are tested one by one in result 8.
+The plate results of `t60` and `t60d_v2` come from a blind repeat on 192 new
+plates (seed 2028, `docs/blind_test.md`): the analysis was pushed to GitHub
+before any of those plates was simulated. All other results use seed 2027.
 
 - Wrapping: 256 objects (primitives and EGAD/YCB meshes), pull-off force after
   the arm has wrapped the object; dropped objects count as 0 N. Timestep
@@ -88,23 +91,29 @@ added after an external review and are tested one by one in result 8.
    |---|---|---|---|---|
    | thin, `std` (#40) | 11 | 1.00 / 5.1 N | 0.92 / 1.00 / 1.00 (1.5–1.8) | – / 5.1 N / – |
    | wider, `wide_v2` (#51) | 12 | 0.96 / 8.1 N | 0.85 / 0.97 / 0.98 (1.9–2.0) | – / 8.0 N / – |
-   | **`t60`, two rows** | **14** | **1.00 / 17.6 N** | **0.86 / 1.00 / 1.00 (1.7–3.1)** | **16.0 / 17.5 / 14.8 N** |
-   | `t60d`, one row (`t60d_v2`) | 12 | 1.00 / 10.4 N | 0.87 / 1.00 / 0.99 (1.7–2.0) | 9.9 / 10.4 / 9.7 N |
+   | **`t60`, two rows** | **14** | **0.99 / 17.8 N** | **0.87 / 1.00 / 1.00 (1.71–3.25)** | **16.3 / 17.8 / 15.3 N** |
+   | `t60d`, one row (`t60d_v2`) | 12 | 0.98 / 10.1 N | 0.90 / 1.00 / 1.00 (1.6–1.8) | 9.9 / 10.2 / 9.8 N |
+
+   `t60` and `t60d_v2`: blind repeat on 192 new plates (seed 2028,
+   `docs/blind_test.md`); on seed 2027 they gave 1.00 / 17.6 N with
+   0.86 / 1.00 / 1.00 and 1.00 / 10.4 N with 0.87 / 1.00 / 0.99. Thin and wider
+   arms: seed 2027.
 
    Retry rule (result 3): `t60` retries while fewer than 3 cups have sealed,
    the other arms while fewer than 2. With "fewer than 2", `t60` picks
-   0.98 / 1.00 / 0.91 on the same plates, but that rule was not the one chosen
-   on the development plates.
+   0.97 / 0.99 / 0.90 on the same plates (seed 2027: 0.98 / 1.00 / 0.91), but
+   that rule was not the one chosen on the development plates.
 
-   Pick rates are similar on all arms; `t60` holds 3.4× the force of the thin
-   arm and 1.7× that of `t60d`. With the 40 N cap, 1–4 % of the pulls reach
-   the cap. With a 100 N cap, the aligned single try gives a mean of 19.0 N
-   (median 16.5 N, 90th percentile 28.7 N) on `t60` and 11.3 N (median 9.5 N)
-   on `t60d`. Pulls above 40 N are shear pulls towards the base, in which the
-   plate's edge catches on the step to the next, larger unit; the arm's shape
-   holds these plates, not the cups. Without the shear pulls towards the base
-   (29 of the 192 plates), the means are 16.7 N on `t60` and 9.2 N on `t60d`
-   (medians 16.5 and 9.3 N); these are the forces the cups set. The force beyond the plate weight is
+   Pick rates are similar on all arms; `t60` holds about 3.5× the force of the
+   thin arm and 1.8× that of `t60d`. With the 40 N cap, 1–6 % of the pulls
+   reach the cap. With a 100 N cap, the aligned single try gives a mean of
+   19.6 N (median 16.4 N, 90th percentile 29.0 N) on `t60` and 11.4 N (median
+   9.1 N) on `t60d`. Pulls above 40 N are shear pulls towards the base, in
+   which the plate's edge catches on the step to the next, larger unit; the
+   arm's shape holds these plates, not the cups. Without the shear pulls
+   towards the base (33 of the 192 plates), the means are 16.4 N on `t60` and
+   8.8 N on `t60d` (medians 16.0 and 8.8 N); these are the forces the cups
+   set. The force beyond the plate weight is
    margin against real cups being weaker than the FEM (the passive FEM was 3×
    too strong against one measured cup). The ±6° strategy means of the thin
    and wider arms were only run with a 20 N cap (3.6–4.7 N and 6.6–7.3 N).
@@ -121,7 +130,12 @@ added after an external review and are tested one by one in result 8.
    12.2 N); it is also more tolerant of weak cups and a narrow seal window
    (result 8). On `t60d`, "fewer than 2" picks 0.98 against 0.90. Before
    2026-12-18 the threshold was chosen after both had been run on the
-   final-test plates; the thin and wider arms keep that choice. A
+   final-test plates; the thin and wider arms keep that choice. Because the
+   seed-2027 results of both thresholds were already known when the rule was
+   written, `t60` and `t60d_v2` were repeated blind on new plates (seed 2028).
+   The mean pick rate over −6 / 0 / +6° changed by +0.003 (95 % interval
+   −0.019 to +0.026) on `t60` and +0.010 (−0.010 to +0.033) on `t60d_v2`: the
+   seed-2027 numbers were not optimistic. A
    counter-tension on tendon 2 holds the horizontal arm straight against its
    weight. It must be tuned for each arm: 3 N on the thin arm, 9 N on `t60`,
    6 N on `t60d`. With the final `t60` layout, 6 / 7.5 / 9 / 10.5 / 12 N give
@@ -133,8 +147,8 @@ added after an external review and are tested one by one in result 8.
    cannot seal on it (plates picked 0.89 → 0.24). On the 0.6 arm it leaves a
    flat band 24–26 mm wide on unit 1, enough for one row of cups
    (`t60d`). With its own layout (`t60d_v2`), `t60d` picks as many plates as
-   `t60` (0.87 / 1.00 / 0.99 against 0.86 / 1.00 / 1.00 at −6 / 0 / +6°). It
-   holds 0.6× the force on plates (10.4 vs 17.6 N) and wraps less
+   `t60` (0.90 / 1.00 / 1.00 against 0.87 / 1.00 / 1.00 at −6 / 0 / +6°). It
+   holds 0.6× the force on plates (10.1 vs 17.8 N) and wraps less
    (−0.482 ± 0.087). It is 21 % lighter, but in the dynamic test (result 7) the
    lower mass does not make up for the weaker grip.
 
@@ -288,7 +302,7 @@ widths before fitting the cups.
 | Cups hanging over a plate edge (thin arm) | small effect (mean pull-off 4.17 → 3.84 N) |
 | Arm gravity and counter-tension (96 development plates) | thin arm: sag drops pick-up to 0.78, 3 N restores 0.98, 6 N or more bends the arm away. `t60`: see result 3. `t60d`: 3 / 4.5 / 6 / 9 / 12 N give 0.80 / 0.96 / 0.99 / 0.89 / 0.49 picked. These values were tuned with layout #51; rechecked with the final layouts (40 N cap): `t60` 6 / 7.5 / 9 / 10.5 / 12 N give 0.97 / 0.99 / 0.99 / 0.86 / 0.68 picked (9 N has the highest mean, 17.6 N), `t60d_v2` 4.5 / 6 / 7.5 N give 0.99 each (6 N highest mean, 10.7 N) |
 | Torsion stiffness sweep (`experiment_torsion.py --cap 40`, 256 scenarios, 0.05 ms) | k_t/k_b 1.4 / 3 / 10 / 30 / 100 against rigid, log pull-off: thin arm −0.75 / −0.53 / −0.37 / −0.17 / −0.09, `t60` −0.95 / −0.66 / −0.29 / −0.19 / −0.12 (SE 0.06–0.11). 1–4 % of the runs still reach 40 N; counting them as 100 N changes these by at most −0.03. With the usual 10 N cap, `t60` rigid reached the cap in 29 % of the runs (67 % of the sideways pulls). At 1000 (`t60`, 70 scenarios) the simulation is not reliable: the arm drops objects that every other version holds |
-| Pull cap on plates (`final_test.py plates --max-force 40`, `uncap --to 100`) | aligned single try, mean pull-off with a 20 / 40 / 100 N cap: `t60` 15.2 / 17.6 / 19.0 N, `t60d_v2` – / 10.4 / 11.3 N, thin 4.7 / 5.1 / – N. Runs are deterministic: up to the old cap, press, lift and pull are identical |
+| Pull cap on plates (`final_test.py plates --max-force 40`, `uncap --to 100`; seed 2027) | aligned single try, mean pull-off with a 20 / 40 / 100 N cap: `t60` 15.2 / 17.6 / 19.0 N, `t60d_v2` – / 10.4 / 11.3 N, thin 4.7 / 5.1 / – N. Runs are deterministic: up to the old cap, press, lift and pull are identical |
 | Layout search on `t60d` (`opt_flat.py --final --rows-max 2`, 48 trials) | best: a start point, #51 with cups proportional to unit size (p 1.0 instead of 1.53); +0.247 ± 0.022 against #51 on 192 development plates, mean pull-off 9.5 vs 7.6 N, picked 0.99 both. The GP's best (p 1.19) gave +0.15. Two rows do not fit on the 25 mm band (picked 0.22). Final test, paired against #51 on the same plates: +0.19 to +0.27 at every error with the "sealed < 2" rule |
 | Timestep (`experiment_timestep.py`) | with torsion joints, wrapping at 0.2 ms is not converged (−0.17 to −0.33 in log pull-off against 0.025 ms); 0.05 ms is within ±0.04 on the thin arm and −0.017 ± 0.075 on `t60`. `t60` at k_t/k_b = 100 (48 scenarios, 40 N cap): +0.008 ± 0.191; no bias, but single runs scatter (12 of 48 differ by more than 0.5 in log), so only averages over many scenarios are meaningful there. Plates at 0.2 ms: −0.08 ± 0.07 (thin arm). Dynamic plate test at 0.2 ms against 0.05 ms (96 plates): the same share of plates stays on at every level, ±0.03 |
 | Layout search on `t60` (`opt_flat.py --final --rows-max 2`, 48 trials) | 9 of the 10 best trials use two rows, all with the cup size at its upper bound (0.27 × base width, which on two rows is the face length). Trial 40 beat #51 in one row by +0.241 ± 0.104 on 192 development plates (2.3 SE; adopted by the rule "> 2 SE"): mean pull-off 11.2 vs 7.1 N, but single-try pick rate under a random ±6° error 0.92 vs 0.97 |
@@ -368,6 +382,7 @@ The procedures are in `experiments/README.md`.
 | `objects.py`, `scene_objects.py`, `scenarios.py` | EGAD/YCB meshes, object specs, random scenarios (train/test object pools) |
 | `optimize.py`, `opt_flat.py` | layout optimisation (Optuna GP / CMA-ES) for wrapping and plates; `opt_flat.py --final` uses the final conditions, `--rows-max 2` adds two-row layouts |
 | `final_test.py` | final test of the recommended designs (this README's main results); `--max-force` sets the pull cap, `uncap` reruns the capped plates with a higher one, `wrap_cached --chunk --budget` runs wrapping in resumable chunks |
+| `blind_test.py` | blind repeat of the final plate test of `t60` and `t60d_v2` on new plates (seed 2028), pre-registered in `docs/blind_test.md`, resumable |
 | `experiment_torsion.py`, `experiment_timestep.py` | torsion requirement (thin arm and `t60`, resumable in chunks); timestep convergence |
 | `experiment_dynamics.py` | modes, curl and release, plate held during base acceleration pulses |
 | `experiment_review.py` | robustness checks of the 2026-12-18 review (result 8), resumable |
@@ -446,6 +461,10 @@ python experiment_review.py plates --arm t60tt --variants base
 python experiment_review.py wrap --cases taper capstan008 capstan018 --budget 1200   # needs the torsion cache (--cap 40)
 python experiment_review.py report
 python experiments/predict_bench.py
+# blind repeat of the final plate test (pre-registered, docs/blind_test.md); repeat each run until it prints "done"
+python blind_test.py run --arm t60 --budget 1200
+python blind_test.py run --arm t60d_v2 --budget 1200
+python blind_test.py report
 ```
 
 The final test reads all layouts from `layouts/recommended.json`. The
