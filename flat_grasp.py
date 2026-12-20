@@ -36,6 +36,13 @@ reproduce):
   (the arm lies horizontally above the table).
 "cups_sealed" counts touching cups that hold a non-zero force; the wrist lock
 uses it (a vacuum sensor sees seals, not contacts).
+
+Switches added on 2026-12-18 (FlatConfig, all off by default): gas dynamics of
+the supply (vac_dynamics, valve, orifice_tol_mm, lip_frac_range, dead_cups), a
+seal count from the flow meter or the manifold vacuum with noise (sensor), an
+imperfect wrist lock (lock_delay_s, lock_backlash_deg), seal loss after lip
+slip (seal_slip_mm); cable friction on the counter-tension cable through
+TestConfig.capstan_mu (capstan.py).
 """
 from __future__ import annotations
 
@@ -47,11 +54,13 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+import zlib
+
 from calibration import CupForceModel
 from optimize import RANDOM_TEST
 from pulloff_test import make_scene
 from scene_objects import _rot
-from vacuum import VacuumNetwork, force_ratio
+from vacuum import VacuumDynamics, VacuumNetwork, cup_volume_l, force_ratio
 
 OBJECT_GROUP = 4   # geom group of the plate, used to restrict rim rays
 
@@ -97,10 +106,51 @@ class FlatConfig:
     # plate pulled down along the arm can come to rest on the ground and look
     # held. True keeps it (earlier runs).
     keep_ground: bool = True
+    # ---- realism switches added 2026-12-18 (all off by default) ----
+    # Gas dynamics of the supply (vacuum.VacuumDynamics; needs a "shared"
+    # network): every cup's own vacuum rises through its orifice after it
+    # seals, and its force follows that vacuum instead of the steady manifold
+    # value. tube from the cup to the orifice block at the arm base; manifold
+    # volume behind the orifices.
+    vac_dynamics: bool = False
+    manifold_l: float = 0.01
+    valve: bool = False                  # self-sealing valves instead of orifices (vac_dynamics)
+    valve_open_on: str = "contact"       # "contact": opens when the cup is pressed on (Kessens type);
+                                         # "seal": only once sealed (upper bound, like per-cup switched lines)
+    orifice_tol_mm: float = 0.0          # per-cup orifice diameter uniform in +- tol (vac_dynamics)
+    lip_frac_range: tuple | None = None  # per-cup lip leak, uniform in this range x orifice conductance
+    dead_cups: int = 0                   # cups with a clogged restrictor (random per plate)
+    # Seal count used by the wrist lock and the retry rule: "ideal" (every
+    # cup that holds force, the earlier model), "flow" (from the flow meter:
+    # N - Q / q_open) or "pressure" (from the manifold vacuum and the steady
+    # curve dp(n)). The gas signals need vac_dynamics. Noise: AR(1) with
+    # time constant sensor_tau_s, after a first-order filter of the same
+    # time constant; a count counts from k - 0.5 on.
+    sensor: str = "ideal"
+    sensor_noise: float = 0.0            # L/min ("flow") or kPa ("pressure"), filtered signal
+    sensor_tau_s: float = 0.05
+    # Imperfect lock: delay from the trigger to the engagement, free play
+    # (dead zone) around the angle at engagement; lock_k is the stiffness
+    # outside the free play.
+    lock_delay_s: float = 0.0
+    lock_backlash_deg: float = 0.0
+    # Shear-induced loss of seal: from the lift on, a sealed cup whose lip has
+    # slid more than seal_slip_mm over the plate (tangential displacement of
+    # the plate relative to the cup since the lift, or since the cup sealed)
+    # loses its seal for the rest of the run (0 = off). Stands in for the lip
+    # lifting on one side under shear, which the rigid one-point cup cannot
+    # show. (A criterion on the cup contact's shear/normal force ratio was
+    # tried first and dropped: most of the suction reaction goes through the
+    # unit faces, so the cup contact carries ~1 N and the ratio trips on
+    # contact transients.)
+    seal_slip_mm: float = 0.0
+    seed: int = 0                        # for the random per-plate choices above
 
     def __post_init__(self):
         if isinstance(self.network, dict):
             self.network = VacuumNetwork(**self.network)
+        if self.lip_frac_range is not None:
+            self.lip_frac_range = tuple(self.lip_frac_range)
 
 
 def face_y_fn(info):
@@ -262,30 +312,126 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
                 return False
         return True
 
+    # ---- realism switches (FlatConfig, 2026-12-18); all off = the earlier model
+    rng = np.random.default_rng(zlib.crc32(f"{fc.seed}:{sc['id']}".encode()))
+    n_cups = len(cup_geoms)
+    dead = set()
+    if fc.dead_cups > 0 and n_cups:
+        dead = {cup_geoms[i] for i in rng.choice(n_cups, min(fc.dead_cups, n_cups), replace=False)}
+    dyn = None
+    if fc.vac_dynamics and n_cups:
+        if fc.network is None or fc.network.mode != "shared":
+            raise ValueError("vac_dynamics needs a shared vacuum network")
+        mujoco.mj_forward(m, d)
+        tube = [float(d.xpos[cup_body[g]][2]) + 0.05 for g in cup_geoms]   # along the arm to the base, + 5 cm
+        c_scale = None
+        if fc.orifice_tol_mm > 0:
+            d0 = fc.network.orifice_mm
+            c_scale = ((d0 + rng.uniform(-fc.orifice_tol_mm, fc.orifice_tol_mm, n_cups)) / d0) ** 2
+        lip = None if fc.lip_frac_range is None else rng.uniform(*fc.lip_frac_range, n_cups)
+        dyn = VacuumDynamics(fc.network, [cup_volume_l(cup_d[g], t, fc.network.tube_id_mm)
+                                          for g, t in zip(cup_geoms, tube)],
+                             manifold_l=fc.manifold_l, valve=fc.valve, lip_frac=lip,
+                             clogged=[g in dead for g in cup_geoms], c_scale=c_scale)
+    elif fc.sensor != "ideal":
+        raise ValueError(f"sensor {fc.sensor!r} needs vac_dynamics")
+    if fc.sensor == "pressure":
+        dp_curve = np.array([fc.network.manifold_dp(n_cups - k, k) for k in range(n_cups + 1)])
+        n_reg = int(np.argmax(dp_curve >= fc.network.target_dp_kpa - 1e-6)) if dp_curve[-1] >= \
+            fc.network.target_dp_kpa - 1e-6 else n_cups
+    peel = {"on": False, "cups": set(), "ref": {}}
+    sens = {"t": None, "filt": None, "noise": 0.0, "est": 0.0}
+
+    def sensor_count(n_true: int) -> int:
+        if fc.sensor == "ideal":
+            return n_true
+        sig = dyn.q_meter * 60.0 if fc.sensor == "flow" else dyn.manifold_dp_kpa()
+        h = 0.0 if sens["t"] is None else max(0.0, d.time - sens["t"])
+        sens["t"] = d.time
+        a = math.exp(-h / fc.sensor_tau_s) if fc.sensor_tau_s > 0 else 0.0
+        sens["filt"] = sig if sens["filt"] is None else a * sens["filt"] + (1 - a) * sig
+        if fc.sensor_noise > 0:
+            sens["noise"] = a * sens["noise"] + math.sqrt(1 - a * a) * fc.sensor_noise * rng.standard_normal()
+        meas = sens["filt"] + sens["noise"]
+        if fc.sensor == "flow":
+            est = n_cups - meas / (dyn.q_open_nominal() * 60.0)
+        else:
+            est = float(np.interp(meas, dp_curve[: n_reg + 1], np.arange(n_reg + 1)))
+        sens["est"] = est
+        return int(min(n_cups, max(0, math.floor(est + 0.5))))
+
     def derate():
         seen = {}
-        for g, c in cup_contacts().items():
+        pressed = set()
+        for ci in range(d.ncon):
+            c = d.contact[ci]
+            if c.geom1 in obj_geoms and c.geom2 in cup_geoms:
+                g = c.geom2
+            elif c.geom2 in obj_geoms and c.geom1 in cup_geoms:
+                g = c.geom1
+            else:
+                continue
+            if c.dist < 0:
+                pressed.add(g)
+            if g in seen:
+                continue
             axis = d.xmat[cup_body[g]].reshape(3, 3)[:, 1]
             theta = math.degrees(math.acos(min(1.0, abs(float(axis @ c.frame[:3])))))
             f = float(force_model.force(cup_d[g], theta, 0.0))  # plates are flat
             if f > 0 and fc.rim_check and not rim_on_object(g):
                 f = 0.0
+            if f > 0 and g in dead and dyn is None:
+                f = 0.0
+            if f > 0 and peel["on"] and fc.seal_slip_mm > 0:
+                if g not in peel["cups"]:
+                    Rp = d.xmat[obj].reshape(3, 3)
+                    rel = Rp.T @ (d.xpos[cup_body[g]] - d.xpos[obj])     # cup position in the plate frame
+                    ref = peel["ref"].setdefault(g, rel)
+                    if math.hypot(rel[0] - ref[0], rel[2] - ref[2]) > fc.seal_slip_mm * 1e-3:
+                        peel["cups"].add(g)
+                if g in peel["cups"]:
+                    f = 0.0
             seen[g] = f
         n_sealed = sum(1 for f in seen.values() if f > 0)
+        if dyn is not None:
+            sealed = np.array([seen.get(g, 0.0) > 0 for g in cup_geoms])
+            if fc.valve and fc.valve_open_on == "seal":
+                touching = sealed
+            else:
+                touching = np.array([g in pressed for g in cup_geoms])
+            h = 0.0 if state.get("t_vac") is None else max(0.0, d.time - state["t_vac"])
+            state["t_vac"] = d.time
+            dyn.advance(h, sealed, touching, sub_dt=max(h, 1e-4))
+            dpc = dyn.cup_dp_kpa()
+            state["dp"] = dyn.manifold_dp_kpa()
+            state["n_true"] = n_sealed
+            state["n"] = sensor_count(n_sealed)
+            state["seen"] = seen
+            for i, g in enumerate(cup_geoms):
+                fg = seen.get(g, 0.0)
+                m.geom_adhesion[g] = fg * force_ratio(dpc[i]) if fg > 0 else 0.0
+            return seen
         ratio = 1.0
         if fc.network is not None:
             dp = fc.network.manifold_dp(len(cup_geoms) - n_sealed, n_sealed)
             ratio = force_ratio(dp)          # calibration is at 60 kPa
             state["dp"] = dp
         state["n"] = n_sealed
+        state["n_true"] = n_sealed
         state["seen"] = seen
         for g in cup_geoms:
             m.geom_adhesion[g] = seen.get(g, force_model.f0(cup_d[g])) * ratio
         return seen
 
+    cap2 = None
     if fc.counter_tendon_n > 0:
         a2 = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, "act2")
-        d.ctrl[a2] = fc.counter_tendon_n / abs(float(m.actuator_gear[a2, 0]))
+        if cfg.capstan_mu > 0:
+            from capstan import Capstan
+            cap2 = Capstan(m, "tendon2", cfg.capstan_mu, cfg.capstan_delta_mm * 1e-3)
+            cap_every = max(1, int(cfg.capstan_every))
+        else:
+            d.ctrl[a2] = fc.counter_tendon_n / abs(float(m.actuator_gear[a2, 0]))
     if fc.arm_gravity:
         for b in range(1, m.nbody):
             nm = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or ""
@@ -295,17 +441,32 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
     step_no = [0]
     wj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "table_wrist")
     locked = [None]
+    trig = [None]
+    play = {"q": None}                    # engaged lock with free play: angle at engagement
 
     def step():
         if force_model is not None and step_no[0] % 10 == 0:
             derate()
-        if (wj >= 0 and fc.lock_after_cups > 0 and locked[0] is None and step_no[0] % 10 == 0
-                and state["n"] >= fc.lock_after_cups):
-            qa = m.jnt_qposadr[wj]
-            m.qpos_spring[qa] = d.qpos[qa]
-            m.jnt_stiffness[wj] = fc.lock_k
-            m.dof_damping[m.jnt_dofadr[wj]] = 0.05 * fc.lock_k
-            locked[0] = step_no[0] * dt
+        if wj >= 0 and fc.lock_after_cups > 0 and locked[0] is None and step_no[0] % 10 == 0:
+            if trig[0] is None and state["n"] >= fc.lock_after_cups:
+                trig[0] = step_no[0] * dt
+            if trig[0] is not None and step_no[0] * dt >= trig[0] + fc.lock_delay_s - 1e-12:
+                qa = m.jnt_qposadr[wj]
+                if fc.lock_backlash_deg > 0:
+                    play["q"] = float(d.qpos[qa])
+                else:
+                    m.qpos_spring[qa] = d.qpos[qa]
+                    m.jnt_stiffness[wj] = fc.lock_k
+                    m.dof_damping[m.jnt_dofadr[wj]] = 0.05 * fc.lock_k
+                locked[0] = step_no[0] * dt
+        if cap2 is not None and step_no[0] % cap_every == 0:
+            cap2.apply(m, d, fc.counter_tendon_n)
+        if play["q"] is not None:
+            qa, va = m.jnt_qposadr[wj], m.jnt_dofadr[wj]
+            e = float(d.qpos[qa]) - play["q"]
+            b = math.radians(fc.lock_backlash_deg)
+            d.qfrc_applied[va] = (-fc.lock_k * (e - math.copysign(b, e)) - 0.05 * fc.lock_k * float(d.qvel[va])
+                                  if abs(e) > b else 0.0)
         step_no[0] += 1
         mujoco.mj_step(m, d)
 
@@ -322,6 +483,9 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
         step()
     cups_pressed = len(cup_contacts())
     cups_sealed, dp_press = state["n"], state["dp"]   # from the last derate (<= 2 ms old)
+    sealed_true_press = state.get("n_true", cups_sealed)
+    est_press = sens["est"] if fc.sensor != "ideal" else None
+    peel["on"] = True
     press_force = -float(d.actuator_force[tact]) - weight
     p_press = d.xpos[obj].copy()
     b_press = [cup_body[g] for g, f in state["seen"].items() if f > 0]
@@ -379,7 +543,9 @@ def run_flat(robot_xml, info, sc: dict, force_model: CupForceModel | None = None
             "cups_sealed": cups_sealed, "cups_sealed_lift": cups_sealed_lift,
             "dp_press_kpa": None if dp_press is None else round(dp_press, 2),
             "dp_lift_kpa": None if dp_lift is None else round(dp_lift, 2),
-            "cup_force_factor": None if factor is None else round(factor, 3)}
+            "cup_force_factor": None if factor is None else round(factor, 3),
+            "cups_sealed_true": sealed_true_press, "count_estimate": None if est_press is None else round(est_press, 2),
+            "lock_trigger_s": trig[0], "cups_peeled": len(peel["cups"]), "dead_cups": len(dead)}
 
 
 _CACHE: dict = {}

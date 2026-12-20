@@ -24,6 +24,13 @@ early statements were later corrected; the current results are in
   minimum, taken from a test case of the upstream repository). The design
   tool's default is 0.6 × base width. From 2026-12-12 the 0.2 arm is called
   the thin arm.
+- The torsion sweeps (thin arm 2026-12-11, `t60` 2026-12-16) stopped the
+  wrapping pull at 10 N, the usual cap of the wrapping test. Arms that are
+  stiff in torsion reached it in up to 30 % of the runs, so their pull-off was
+  underestimated and the gap to rigid looked closed from k_t/k_b = 10 on
+  (`t60`). With a 40 N cap (2026-12-18) the requirement is k_t/k_b ≥ 30 on
+  both arms, not ≥ 10 on the 0.6 arm. The final wrapping tests (k_t/k_b = 1.4)
+  never reached 10 N and are not affected.
 - The 2026-12-10 statement that the unit exported "with cone2 = 0" equals the
   simplified unit is wrong: that export also had cone1 = 0, because an empty
   command-line argument was read as 0. The simplified unit is the unit with
@@ -796,3 +803,120 @@ Plate held during base acceleration pulses (96 final-test plates, seed 2027; ali
 - `t60` is the most tolerant despite the highest mass, because its cups hold the most. `t60d`'s lower mass does not make up for its weaker grip.
 - About 3 % of the plates slip off at 2–5 m/s² in every direction: plates that were only just held.
 - Not modelled: the vacuum tubes, air drag, the carrier robot's own compliance; the counter-tension stays constant during the pulse.
+
+### Check of the simulation (2026-12-18)
+
+A review of the state after the push to GitHub. The checks marked "one-off script" were run as inline Python and are not commands in the repository; their results are in `build/` (not tracked).
+
+**Reproducibility from GitHub.** A fresh clone of `feng3725/Spirobot_suction-cup` (with the upstream repository next to it and the object meshes from `objects.py fetch`) rebuilds the four 0.6 arm models (`robot_t60`, `robot_t60d` and their torsion versions) byte for byte. Plate runs (6 plates each of `t60` and `t60d_v2`, 40 N cap) and wrapping runs (8 scenarios each of `t60_nocups` and `t60d_v2_cups`) give pull-offs identical to the saved ones. One defect: `final_test.py` could not start in a clone, because `layouts()` read `std` (#40) and `wide` (#41) from optimisation studies in the untracked `build/`. It now reads every layout from `layouts/recommended.json`, which holds identical values (checked: same keys, order, robot directories and parameters).
+
+**Counter-tension with the final layouts** (one-off script). The 9 N (`t60`) and 6 N (`t60d`) were tuned with layout #51. Rechecked with the final layouts, 96 development plates (seed 7), aligned single try, 40 N cap. Picked / mean pull-off:
+
+| Counter-tension | 4.5 N | 6 N | 7.5 N | 9 N | 10.5 N | 12 N |
+|---|---|---|---|---|---|---|
+| `t60` | – | 0.97 / 17.34 N | 0.99 / 16.88 N | **0.99 / 17.64 N** | 0.86 / 14.32 N | 0.68 / 11.53 N |
+| `t60d_v2` | 0.99 / 10.61 N | **0.99 / 10.71 N** | 0.99 / 9.84 N | – | – | – |
+
+The values in use remain the best.
+
+**Timestep of the dynamic plate test** (one-off script). Normal direction, 96 plates, 0.05 ms against the 0.2 ms used: `t60` the same share of plates at every level (1.00 / 1.00 / 0.98 / 0.59 / 0.08 at 2 / 5 / 11 / 25 / 57 m/s²); thin arm 0.85 → 0.88 at 11 m/s², the rest the same. Per plate, 96–97 % reach the same level and the rest differ by one level. Converged at 0.2 ms.
+
+**Pull cap of the wrapping test.** The wrapping pull stops at 10 N (`RANDOM_TEST.max_force`) and reports 10 N. No run of the final wrapping tests (k_t/k_b = 1.4) reached it (highest 8.3 N), and the timestep checks reached it in at most 8 % of the runs. The torsion sweeps did: share of the 256 runs at 10 N for `t60` 1.4 / 3 / 10 / 30 / 100 / rigid: 0.00 / 0.01 / 0.23 / 0.30 / 0.30 / 0.29 (sideways pulls up to 0.68); thin arm up to 0.09. `experiment_torsion.py --cap 40` reran the runs at the cap with a 40 N cap (289 runs for `t60`, 53 for the thin arm, in chunks saved as they finish; every rerun matched the cached run up to 10 N).
+
+| k_t/k_b | 1.4 | 3 | 10 | 30 | 100 | rigid |
+|---|---|---|---|---|---|---|
+| `t60`, mean pull-off (10 N cap → 40 N cap) | 2.46 → 2.46 N | 3.17 → 3.21 N | 4.58 → 5.19 N | 4.70 → 7.50 N | 4.80 → 8.30 N | 4.85 → 8.63 N |
+| `t60`, sideways pulls, 40 N cap | 2.59 N | 3.96 N | 8.34 N | 13.84 N | 15.60 N | 16.38 N |
+| `t60`, vs rigid (log, paired), 40 N cap | −0.951 ± 0.111 | −0.660 ± 0.104 | −0.293 ± 0.088 | −0.186 ± 0.075 | −0.117 ± 0.077 | 0 |
+| `t60`, share of the gap closed | 0 | 0.31 | 0.69 | 0.80 | 0.88 | 1 |
+| thin, mean pull-off (10 N cap → 40 N cap) | 0.52 → 0.52 N | 0.70 → 0.70 N | 1.13 → 1.13 N | 1.80 → 1.92 N | 2.03 → 2.74 N | 2.05 → 3.13 N |
+| thin, sideways pulls, 40 N cap | 0.55 N | 0.88 N | 1.84 N | 3.70 N | 5.70 N | 6.56 N |
+| thin, vs rigid (log, paired), 40 N cap | −0.751 ± 0.102 | −0.534 ± 0.088 | −0.369 ± 0.083 | −0.170 ± 0.069 | −0.090 ± 0.062 | 0 |
+| thin, share of the gap closed | 0 | 0.29 | 0.51 | 0.77 | 0.88 | 1 |
+
+- Half of the loss is recovered at k_t/k_b ≈ 5.5 (`t60`) and ≈ 9.6 (thin), 80 % at ≈ 29 and ≈ 41. The 2026-12-16 conclusion "≥ 10 is enough on the 0.6 arm" was an artefact of the cap; the requirement is ≥ 30 on both arms, and ≥ 100 behaves as rigid.
+- The "residual gap at 10–100 that does not shrink" (2026-12-16) was also mostly the cap: with 40 N the gap shrinks steadily. The held counts (201 / 198 / 200 against 209 rigid) do not depend on the cap.
+- With 40 N, 1–4 % of the runs still reach the cap. Counting them as 100 N changes the comparisons with rigid by at most −0.03 and the shares closed by at most 0.02.
+- Rigid against 1.4, the mean wrapping force differs by 3.5× on `t60` and 6× on the thin arm (earlier, with the cap: 2× and 4×).
+
+**Timestep at high torsion stiffness** (one-off script). `t60` at k_t/k_b = 100, 48 scenarios, 40 N cap: 0.05 ms against 0.025 ms +0.008 ± 0.191 in log pull-off, mean pull-off 7.87 against 6.96 N, held 34 against 35. No bias, but 12 of the 48 single runs differ by more than 0.5 in log: single runs at high torsion stiffness are sensitive to small numerical differences, and only averages over many scenarios are meaningful. The paired comparisons of the sweep (same timestep, 256 scenarios) include this scatter in their SE.
+
+**Not changed by the check:** the final wrapping and plate tests, the layout choices, the dynamic test. The layout searches used a 20 N cap, which the two-row `t60` layouts reached in 12–19 % of the validation pulls; this can only have understated their advantage over one row, so the choice of `t60` is not affected.
+
+### External review: model extensions and robustness checks (2026-12-18 to 2026-12-20)
+
+An external review of the repository raised five groups of concerns: the one-point cup contact (no moment capacity, no shear-induced seal loss, the 100 N "step" pulls), sensing and the wrist lock (one manifold cannot count sealed cups; a lock that jumps from 0.02 to 50 N·m/rad is hard to build), the FEM seal window and the steady vacuum model (micron-gap sensitivity at 15°, subsonic tail of the pull-down, clogging and orifice tolerance), the real arm (cone1 taper, self-collision without cone2, cable friction in the holes), and method (0.2 ms timestep for plates, the retry threshold chosen on the final-test plates, no self-sealing-valve baseline). It also proposed a one-day bench with 3 units and 4 cups. Everything below is simulation.
+
+**New model parts** (all off by default; with the defaults, 16 `t60` plates reproduce the saved final-test results exactly, aligned and at −6° with both retry rules)
+- `vacuum.VacuumDynamics`: every cup's pressure and the manifold pressure as states (implicit Euler, ISO 6358 flow choked and subsonic), a manifold volume (10 mL), tubes from each cup to the orifice block at the arm base (length = height of the cup above the base + 5 cm), a pump-side flow meter, per-cup orifice tolerance, clogged orifices, lip leaks, and self-sealing valves that open on contact. Steady states match the line model (`manifold_dp`) within 0.01 kPa. `evacuation_profile()`: a 22.6 mm cup with 0.3 m of tube reaches 50 / 90 / 95 % of 60 kPa after 0.195 / 0.456 / 0.518 s (the old choked-flow estimate: 0.469 s to 100 %); 13 mm: 0.077 / 0.179 / 0.203 s.
+- `FlatConfig` (flat_grasp.py): `vac_dynamics` (each sealed cup's force follows its own vacuum), `valve`, `orifice_tol_mm`, `lip_frac_range`, `dead_cups`, `sensor` ("ideal" | "flow": count = N − Q / q_open | "pressure": count from the steady curve dp(n)) with `sensor_noise` (AR(1) noise after a 50 ms first-order filter), `lock_delay_s`, `lock_backlash_deg` (a dead band ±b around the engagement angle, then `lock_k`), `seal_slip_mm`, `seed`.
+- `capstan.py`: cable friction in the holes. One state per hole edge, s_k = ln(T_k / T_(k−1)), driven by the cable sliding through it and clipped to ±μ·α_k (elastoplastic regularisation of Coulomb friction over 0.5 mm of slide). The forces replace the tendon actuator and are applied at the sites with `mj_applyFT`; with μ = 0 they equal the actuator's generalized force to 1e-14. `TestConfig.capstan_mu` for wrapping (tendon 1) and for the plates' counter-tension (tendon 2).
+- `build_robot.py --tool-taper 1`: the design tool's thickness, one straight cone1 taper from the base, instead of self-similar units. Each unit's mesh is widened along the extrusion (unit 7 ×1.073, unit 12 ×1.173, unit 24 ×1.725) and the joints' bending and torsion stiffness and damping are scaled by the width of the elastic layer at the joint. The layer's bending stiffness is linear in its width (k ~ E·w·h³/l, with w along the joint axis and h, the layer thickness in the bending plane, unchanged); the review's "∝ thickness³, 4.9× at unit 24" applies to h, which the taper does not change. Arm mass 593 g instead of 569 g.
+- `experiment_review.py`: the robustness suite below; `experiments/predict_bench.py` and `experiments/fit_cable_friction.py` for the bench.
+
+**Two attempts that were discarded** (files in `build/review/discarded/`)
+- Seal loss from shear was first a force criterion: a cup loses its seal when its contact's tangential force exceeds 0.5 or 0.25 × its normal force. Both thresholds gave identical results (−6°: 0.58 picked). A trace of one plate showed why: most of the suction reaction goes through the unit faces, so the cup contact carries only about 1 N, and the ratio trips on contact transients (two samples out of 42). Replaced by a geometric criterion, the lip sliding more than `seal_slip_mm` over the plate.
+- The first capstan model took the wrap angle at each site from the direction change of the cable between consecutive sites. Near a closed joint the two hole openings are offset by up to 2 mm, the short gap segment turns almost perpendicular to the cable, and the summed wrap reached 1245° at 25° per joint (23 × 25° = 575°). The wrap at a joint is now the angle between the two units' hole axes, split between the hole exit and the next entry; it equals the joint angle exactly (checked at 0–29.5°). The wrapping results barely changed (μ 0.08: −0.29 → −0.30; μ 0.18: −0.78 → −0.78), the free curl did (tip tension at μ 0.08: 0.35 → 0.51).
+- The first valve runs used a lip leak of 2 % of the tube conductance, 45× more than with orifices, because the leak was scaled with the restrictor. The lip leak is now 2 % of the nominal orifice in both designs; the valve results changed from −0.08 to +0.05.
+
+**Plates: robustness suite** (`experiment_review.py plates`; 96 development plates, seed 7, at −6 / 0 / +6°, wrist lock at 2 sealed cups and retries, 20 N cap). Picked at −6 / 0 / +6°; paired difference in log pull-off against the reference of the same arm and rule, all errors pooled:
+
+| Change | `t60`, retry while < 3 sealed | `t60`, retry while < 2 | `t60d_v2`, retry while < 2 |
+|---|---|---|---|
+| reference: final conditions | 0.93 / 0.99 / 0.99; 14.3 N | 0.98 / 0.99 / 0.95; 12.2 N | 0.95 / 0.99 / 0.99; 9.2 N |
+| seal window: full force to 10°, none at 15° | – | 0.98 / 0.99 / 0.95; +0.000 ± 0.000 | – |
+| seal window: full force to 5°, none at 10° | – | 0.98 / 0.99 / 0.92; −0.088 ± 0.027 | 0.95 / 0.99 / 0.99; −0.024 ± 0.004 |
+| seal window: full force to 3°, none at 6° | 0.91 / 0.98 / 0.93; −1.105 ± 0.043 | 0.97 / 0.96 / 0.47; −1.565 ± 0.095 | 0.96 / 0.98 / 0.94; −1.010 ± 0.033 |
+| cup force 1/3 of the FEM | 0.88 / 0.99 / 0.98; −0.957 ± 0.041 | 0.89 / 0.99 / 0.76; −1.232 ± 0.068 | 0.96 / 0.99 / 0.99; −0.933 ± 0.023 |
+| seal lost after 2 / 1 / 0.3 mm of lip slip | – | 0.98 / 0.99 / 0.92, −0.057 ± 0.020; 0.90 / 0.97 / 0.92, −0.154 ± 0.035; 0.60 / 0.97 / 0.92, −0.616 ± 0.064 | 1 mm: 0.94 / 0.98 / 0.98; −0.067 ± 0.015 |
+| gas dynamics (0.15 mm orifices) | – | 0.98 / 0.99 / 0.95; −0.031 ± 0.015 | – |
+| … press held 0.3 s | – | 0.98 / 0.99 / 0.95; −0.028 ± 0.016 | – |
+| … press 0.3 s, 0.21 mm orifices | – | 0.97 / 0.99 / 0.89; −0.428 ± 0.043 | – |
+| … valves that open on contact | – | 0.98 / 0.99 / 0.95; +0.045 ± 0.009 | – |
+| … valves, press 0.3 s | – | 0.98 / 0.99 / 0.95; +0.037 ± 0.006 | – |
+| … orifice ±0.02 mm, lip leak 0–5 % | – | 0.98 / 0.99 / 0.95; −0.033 ± 0.015 | – |
+| … 2 clogged orifices | – | 0.98 / 0.99 / 0.91; −0.206 ± 0.038 | – |
+| count from the flow meter, noise 0.03 / 0.1 L/min | – | 0.94 / 0.99 / 0.92, +0.085 ± 0.066; 0.91 / 0.98 / 0.95, +0.011 ± 0.077 | – |
+| count from the manifold vacuum, noise 0.5 kPa | – | 0.92 / 0.99 / 0.94; +0.065 ± 0.075 | – |
+| lock 0.1 s late, ±2° dead band, 5 N·m/rad | – | 0.91 / 0.99 / 0.95; +0.090 ± 0.058 | – |
+| cable friction μ 0.18 (counter-tension) | – | 0.98 / 0.99 / 0.95; +0.004 ± 0.002 | – |
+| tool's thickness taper (`t60tt`) | 0.94 / 0.99 / 0.99; +0.021 ± 0.019 | 0.97 / 0.99 / 0.97; +0.043 ± 0.026 | – |
+| timestep 0.05 ms | – | 0.98 / 0.99 / 0.94; −0.019 ± 0.014 | – |
+| all together without lip slip | – | 0.94 / 0.99 / 0.93; +0.077 ± 0.072 | – |
+| all together (gas dynamics, flow count 0.05 L/min, lock 0.1 s / ±1° / 5 N·m/rad, lip slip 1 mm, orifice ±0.02 mm, lip leak 0–5 %) | 0.88 / 0.96 / 0.93; −0.255 ± 0.066 | 0.91 / 0.94 / 0.88; −0.081 ± 0.086 | 0.83 / 0.95 / 0.95; −0.318 ± 0.067 |
+
+- A sensor-based count raises the force slightly (+0.07 to +0.09, not significant): the count lags behind the true seal state, so the wrist locks later, when more cups have sealed.
+- Larger orifices let 10–14 open cups pull the 14-port manifold down to 22–33 kPa (0.21 mm) instead of 45–54 kPa. Faster evacuation does not make up for it.
+- With valves that open on contact, a cup that is pressed on but not sealed leaks through its whole tube (5.6 L/min when choked, more than the pump), but on flat plates the pressed cups almost always seal.
+
+**Retry threshold on the development plates.** The rule was written in the docstring of `experiment_review.py` before the runs: the higher mean pick rate over −6 / 0 / +6°; within 0.01, the higher mean log pull-off.
+- `t60`: "fewer than 3" 0.93 / 0.99 / 0.99 (mean 0.969), log 2.440, 2.85 / 1.51 / 1.77 attempts; "fewer than 2" 0.98 / 0.99 / 0.95 (0.972), log 2.178, 1.07 / 1.03 / 1.12 attempts. Tie → **"fewer than 3"**.
+- `t60d_v2`: 0.73 / 0.99 / 0.99 (0.903) against 0.95 / 0.99 / 0.99 (0.976) → **"fewer than 2"**.
+- Final-test results with the chosen rules (192 plates, seed 2027, 40 N cap; already run for both rules on 2026-12-14): `t60` 0.86 / 1.00 / 1.00, 16.0 / 17.5 / 14.8 N, 3.07 / 1.71 / 2.10 attempts; `t60d_v2` 0.87 / 1.00 / 0.99, 9.9 / 10.4 / 9.7 N. The README reported `t60` with "fewer than 2" before (0.98 / 1.00 / 0.91).
+- "Fewer than 3" also makes `t60` much more tolerant of a narrow seal window and weak cups (table above). The thin and wider arms keep the rule chosen on the final test.
+
+**Cup-limited pull-off.** The final-test pulls above 40 N are shear pulls towards the base, held by the unit step. Without the 29 plates pulled that way: `t60` mean 16.68 N (median 16.54 N), `t60d_v2` 9.23 N (9.33 N), aligned single try, 100 N cap.
+
+**Wrapping** (`experiment_review.py wrap`; development scenarios, seed 1001, no cups, k_t/k_b 1.4, 0.05 ms, 40 N cap; paired against the cached torsion-sweep run):
+
+| Change | Scenarios | Held | Mean pull-off | Sideways pulls | vs reference (log) |
+|---|---|---|---|---|---|
+| cable friction μ 0.08 | 128 | 80 / 91 | 2.28 / 2.51 N | 1.86 / 2.50 N | −0.302 ± 0.108 |
+| cable friction μ 0.18 | 128 | 64 / 91 | 1.76 / 2.51 N | 1.04 / 2.50 N | −0.784 ± 0.152 |
+| tool's thickness taper (`t60tt`) | 256 | 185 / 178 | 2.32 / 2.46 N | 2.66 / 2.59 N | +0.040 ± 0.084 |
+
+Free curl of `t60` (vertical, gravity, 90 N ramped over 1.5 s and held 1.5 s; one-off script, `build/review/check_free_curl_capstan.json`): μ 0 / 0.08 / 0.18 give a total curl of 544° / 501° / 423° and a tip tension of 1.00 / 0.51 / 0.28 of the motor's. The capstan model takes the wrap at each joint as the joint angle; pinching of the cable between offset hole openings near closed joints is not modelled.
+
+**Self-collision at full curl** (one-off script; MuJoCo convex mesh collision with the parent–child filter off, exact for these convex units; `build/review/check_unit_collision.json`, `check_lip_collision.json`). With every bending joint at the same angle from 25° to 30°: adjacent units of `t60` (cone2 0), `t60d` (cone2 15°) and `t60tt` never overlap (max 0.00 mm). Their faces close flush at the 30° limit, and non-adjacent units first touch there. So cone2 = 0 does not make the units collide earlier. The cup lips (0.44–0.81 mm high), made solid, touch other units and cups only at 30° on every joint (up to 0.8 mm overlap), not at 29.5°. A free curl at 90 N reaches 12.8–28.7° (joint 1 to 21).
+
+**Bench predictions** (`experiments/predict_bench.py`, 14 ports with 4 cups and 10 open needles, 0.15 mm, 4 L/min, tubes 0.3 m): one open port 0.127 L/min at 60 kPa; manifold 44.6 / 47.0 / 49.4 / 51.9 / 54.4 kPa and pump-side flow 1.768 / 1.652 / 1.531 / 1.407 / 1.283 L/min for 0–4 sealed cups (steps 2.3–2.5 kPa and 0.116–0.125 L/min, independent of cup size). After one 22.6 mm cup seals, the cup reaches 90 % of its final vacuum after 0.38 s and the manifold step 90 % after 0.64 s.
+
+**Where this differs from the review.** The review was written from an earlier state of the repository and has a few points that the data do not support:
+- "k_t/k_b = 10 recovers 80 % of the loss, mean 4.58 N": those were the torsion results with the 10 N pull cap. With 40 N, 10 recovers 69 % (5.19 N); 80 % needs about 29 (corrected 2026-12-18).
+- "Counter-tension ±3 N off the optimum costs about 30 points": that was with layout #51. With the final `t60` layout, −3 N (6 N) costs 0.02 and +3 N (12 N) 0.31: only too much is critical.
+- "Use 27G (0.21 mm) needles to evacuate faster": the larger orifice lowers the manifold to 22–33 kPa and costs 35 % of the force.
+- "Stiffness ∝ thickness³ at the tapered tip (4.9×)": the taper widens the layer along the joint axis, so its stiffness grows linearly (1.7×); no effect on plates or wrapping in the model.
+- "The separable force model fails for curvature plus tilt": the plate results do not use the curvature factor (flat plates); only wrapping does, where cups do not matter.
+- "Pressure step per sealed cup ≥ 3 kPa": the model predicts 2.4 kPa for 14 ports, and noise up to 0.5 kPa did not cost pick rate; the bench criterion is set from the model (≥ 1.5 kPa).
+- "Two 3-unit specimens take about 110 g of filament": units 1–3 have a solid volume of 322 cm³, so two specimens at 20–30 % infill take about 300–400 g.
+- "Plate pick-up may fall a lot from 98 %": in the model, all the realistic imperfections together cost 0.05–0.07 in pick rate. Larger losses need a seal window of about 6° or less, cups at a third of the FEM force, or seal loss after less than 1 mm of lip slip.

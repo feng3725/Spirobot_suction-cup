@@ -76,6 +76,12 @@ class TestConfig:
     # the pull. Used for flat objects that the arm cannot wrap.
     press_n: float = 0.0
     press_dir: tuple = (0.0, -1.0, 0.0)
+    # Capstan friction of the cables in their holes (capstan.py); 0 = off (the
+    # tendon actuator, one tension along the cable). With mu > 0 the cable
+    # forces are applied by capstan.Capstan every capstan_every steps.
+    capstan_mu: float = 0.0
+    capstan_delta_mm: float = 0.5
+    capstan_every: float = 10
 
 
 def make_scene(robot_xml: str | Path, cfg: TestConfig, face_y_at, obj: dict | None = None,
@@ -214,10 +220,18 @@ def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = No
 
     every = max(1, int(cfg.derate_every))
     step_no = [0]
+    cap, tension = None, [0.0]
+    if cfg.capstan_mu > 0:
+        from capstan import Capstan
+        cap = Capstan(m, "tendon1", cfg.capstan_mu, cfg.capstan_delta_mm * 1e-3)
+        gear1 = abs(float(m.actuator_gear[t1, 0]))
+        cap_every = max(1, int(cfg.capstan_every))
 
     def step():
         if force_model is not None and step_no[0] % every == 0:
             derate()
+        if cap is not None and step_no[0] % cap_every == 0:
+            cap.apply(m, d, tension[0])
         step_no[0] += 1
         mujoco.mj_step(m, d)
 
@@ -227,13 +241,17 @@ def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = No
     q_hold = d.qpos[qa:qa + 7].copy()
     n_wrap = int(cfg.wrap_time / m.opt.timestep)
     for k in range(n_wrap):
-        d.ctrl[t1] = cfg.wrap_ctrl * min(1.0, k / (0.5 * n_wrap))
+        if cap is None:
+            d.ctrl[t1] = cfg.wrap_ctrl * min(1.0, k / (0.5 * n_wrap))
+        else:
+            tension[0] = cfg.wrap_ctrl * min(1.0, k / (0.5 * n_wrap)) * gear1
         d.ctrl[vac] = 1.0
         step()
         d.qpos[qa:qa + 7] = q_hold
         d.qvel[va:va + 6] = 0.0
     mujoco.mj_forward(m, d)
     cups_wrapped, links_wrapped = contacts()
+    tip_ratio = None if cap is None or cap.tension is None else float(cap.tension[-1] / max(tension[0], 1e-9))
 
     # 3: release and settle until the object is still for 0.1 s
     still_needed = int(0.1 / m.opt.timestep)
@@ -292,6 +310,7 @@ def run_test(robot_xml: str | Path, info, cfg: TestConfig, obj: dict | None = No
         "settle_drift_mm": round(float(settle_drift), 2),
         "settled_after_s": settled_after,   # None = still moving at settle_time
         "object_pos_mm": [round(float(v), 1) for v in 1e3 * p0],
+        "capstan_tip_ratio": None if tip_ratio is None else round(tip_ratio, 4),
     }
 
 

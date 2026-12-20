@@ -60,6 +60,14 @@ class SpiRobDesign:
     tendon_gear: float = 50.0    # N of tendon force at ctrl = 1
     cone1_deg: float = 0.0       # tool default 5 (thickness taper); 0 = no cut
     cone2_deg: float = 0.0       # tool default 15 (bevels); 0 = no cut
+    # 1 = the design tool's thickness: one straight cone1 taper along the whole
+    # arm, instead of self-similar units (each unit a scaled copy of the cut
+    # base unit). The tool's arm is then thicker towards the tip (0.6 arm,
+    # cone1 5 deg: unit 7 +7 %, unit 12 +17 %, unit 24 +70 %). Each unit's mesh
+    # is widened along the extrusion, so its mass follows; the joint stiffness
+    # and damping scale with the elastic layer's width at the joint (linear in
+    # the width: k ~ E w h^3 / l with w along the joint axis).
+    tool_taper: float = 0.0
 
 
 @dataclass
@@ -85,14 +93,66 @@ class RobotInfo:
     # Cone cuts of the unit (see the module docstring); 0 = none
     cone1_deg: float = 0.0
     cone2_deg: float = 0.0
+    # tool_taper: per unit (1 = base), width along the extrusion relative to the
+    # self-similar unit; None = self-similar
+    width_factor: Optional[List[float]] = None
 
 
 def face_halfwidth(info: RobotInfo, z_mm: float, s: float = 1.0) -> float:
     """Half-width (mm, along the extrusion) of the flat inner face of a unit
     scaled by s, at axial position z_mm (in that unit's frame, 0 = proximal
     face). Without cone cuts this is s * thickness / 2."""
-    return (s * info.thickness / 2 - z_mm * math.tan(math.radians(info.cone1_deg / 2))
-            - s * info.face_y * math.tan(math.radians(info.cone2_deg)))
+    hw = (s * info.thickness / 2 - z_mm * math.tan(math.radians(info.cone1_deg / 2))
+          - s * info.face_y * math.tan(math.radians(info.cone2_deg)))
+    if info.width_factor:
+        i = int(round(-math.log(s) / math.log(info.scale)))
+        hw *= info.width_factor[min(max(i, 0), len(info.width_factor) - 1)]
+    return hw
+
+
+def tool_taper_factors(unit_height: float, gamma: float, num_units: int, thickness: float,
+                       cone1_deg: float) -> Tuple[List[float], List[float]]:
+    """Width of the design tool's arm (one straight cone1 taper from the base,
+    thickness - 2 Z tan(cone1/2) at axial position Z) relative to the
+    self-similar units, at each unit's mid-height and at each joint (the
+    elastic layer at a unit's proximal face). All lengths in mm."""
+    tn = math.tan(math.radians(cone1_deg / 2))
+    unit_f, joint_f, z0 = [], [], 0.0
+    for i in range(num_units):
+        s = gamma ** -i
+        h = unit_height * s
+        zm = z0 + h / 2
+        t_model = s * thickness - 2 * (zm - z0) * tn
+        t_tool = thickness - 2 * zm * tn
+        if t_tool <= 0:
+            raise ValueError(f"cone1 {cone1_deg} deg leaves no material at unit {i + 1}")
+        unit_f.append(t_tool / t_model)
+        if i > 0:
+            joint_f.append((thickness - 2 * z0 * tn) / (s * thickness))
+        z0 += h
+    return unit_f, joint_f
+
+
+def _apply_tool_taper(xml_path: Path, unit_f: List[float], joint_f: List[float]) -> None:
+    import xml.etree.ElementTree as ET
+    tree = ET.parse(xml_path)
+    root = tree.getroot()
+    for mesh in root.iter("mesh"):
+        name = mesh.get("name") or ""
+        if name.startswith("baselink_"):
+            i = int(name.split("_")[1]) - 1
+            sx, sy, sz = (float(v) for v in mesh.get("scale").split())
+            mesh.set("scale", f"{sx * unit_f[i]:.9f} {sy:.9f} {sz:.9f}")
+    for body in root.iter("body"):
+        name = body.get("name") or ""
+        if not name.startswith("link") or name == "link1":
+            continue
+        f = joint_f[int(name[4:]) - 2]
+        for j in body.findall("joint"):
+            for key in ("stiffness", "damping"):
+                if j.get(key) is not None:
+                    j.set(key, f"{float(j.get(key)) * f:.6f}")
+    tree.write(xml_path, encoding="unicode")
 
 
 # ---------------------------------------------------------------- geometry
@@ -322,12 +382,19 @@ def build(out_dir: str | Path, design: SpiRobDesign | None = None) -> Tuple[Path
         ],
     )
 
+    width_factor = None
+    if design.tool_taper and design.cone1_deg > 0:
+        unit_f, joint_f = tool_taper_factors(unit_height, gamma, num_units, thickness, design.cone1_deg)
+        _apply_tool_taper(xml_path, unit_f, joint_f)
+        width_factor = unit_f
+
     info = RobotInfo(
         num_units=num_units, robot_length=L, base_width=base_w,
         tip_width=float(stub._tip_size), unit_height=unit_height,
         thickness=thickness, scale=gamma, face_y=face_y,
         face_z0=face_z[0], face_z1=face_z[-1], site_points=site_points,
         design=asdict(design), cone1_deg=design.cone1_deg, cone2_deg=design.cone2_deg,
+        width_factor=width_factor,
     )
     (out_dir / "robot_info.json").write_text(json.dumps(asdict(info), indent=2), encoding="utf-8")
     return xml_path, info
