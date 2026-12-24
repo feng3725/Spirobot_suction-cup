@@ -27,5 +27,5 @@ pull), or keep the gear and document that negative control pulls. The
 `tendon_configs` "ctrl_lo / ctrl_hi" defaults would need the same change.
 
 Tested with MuJoCo 4.1.0 on the repository as of 2026-12-07, and again on
-2026-12-23 at commit 731eba4 (main), with the default design, gravity off
+2026-12-24 at commit 731eba4 (main), with the default design, gravity off
 and the exported actuators, 3 s per run.
