@@ -4,7 +4,12 @@ Suction cups on a logarithmic-spiral soft arm (SpiRobs, Wang, Freris and Wei,
 *Device* 2024; toolkit [OpenSpiRobs](https://github.com/ZhanchiWang/Open-Spiral-Robots)),
 studied in MuJoCo with FEM-calibrated cup models. The arm geometry and the
 MuJoCo model generator are reused from OpenSpiRobs; the upstream repository
-is not modified.
+is not modified. No OpenSpiRobs code is stored here: `build_robot.py` loads the
+design tool's geometry functions and `xml_generator.py` from a local clone at
+run time, and `tools/export_baselink.ts` runs inside its web tool. Running
+these scripts therefore uses OpenSpiRobs code, and that use falls under its
+licence, the PolyForm Noncommercial License 1.0.0 (noncommercial purposes
+only; see the `LICENSE` file of the upstream repository).
 
 **Status: simulation only. No number here has been measured on hardware.**
 The experiment protocol for the missing measurements is in
