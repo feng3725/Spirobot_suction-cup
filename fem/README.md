@@ -348,3 +348,71 @@ production mesh (3D: 16×6×8).
 - At 10–15° the force is higher than at 0°. The tilted rim seals on a larger area at the low side; this is not a robust effect to design on, so the calibration caps the angle factor at 1.0.
 - Calibration `calibration/active/active_fem_v2.json`: angle factor 1.0 up to 15°, linear to 0 at 20°. It replaces `active_fem.json` (which went linearly from 15° to 0 at 30°) in the final test.
 - Still not modelled: leakage through surface roughness, and preload below 0.1 N.
+
+## Joint torsion and bending stiffness (`hinge_stiffness.py`, 2026-12-24)
+
+The MuJoCo arms model each joint as a hinge with a torsion spring k_t = ratio × k_b
+(`experiment_checks.add_torsion`). The ratio used in the final test, 1.4, is the
+long-thin-strip value 4G/E. This script computes the ratio of the design tool's
+actual joint.
+
+- **Geometry:** five units of the default design (the hexagon of `build_robot.py`,
+  unit k scaled by γ^−k, γ = 1.0968), the tool's elastic layer (a wedge band
+  |y| < m (L − z − x0), 2.08 mm half-thickness at the first joint) and the V notches
+  between the units, which end on the band. The extrusion half-width follows the
+  cone cuts of `build_robot.py` (self-similar units) or the tool's straight
+  thickness taper (`--taper tool`).
+- **Model:** one isotropic linear-elastic material (E = 1 MPa, ν = 0.45; the ratios
+  do not depend on E), quadratic tetrahedra (scikit-fem), a quarter model
+  (x ≥ 0, y ≥ 0) with the symmetry conditions of each load case. Unit 0 is clamped,
+  unit 4 carries a distributed couple; the rotation of each unit is its
+  least-squares rigid rotation. The stiffness of joint k is the moment over the
+  rotation of unit k+1 relative to unit k, so it includes the twist of the units
+  themselves, as the rigid MuJoCo links require.
+- **Mesh:** gmsh 2-D profile refined at the notch roots (`--hmin`), extruded in
+  `--nx` layers.
+
+| Arm | k_t/k_b | k_y/k_b (out-of-plane bending) | k_b, joint 2, per MPa |
+|---|---|---|---|
+| thin (0.2) | 3.30 | 4.27 | 17.9 N·mm/rad |
+| `t60` (0.6, cone1 5°) | 17.70 | 32.3 | 55.0 N·mm/rad |
+| `t60d` (0.6, cone1 5°, cone2 15°) | 16.04 | 29.2 | 53.5 N·mm/rad |
+| thin, tool's straight taper | 4.27 (joint 2) / 4.94 (joint 3) | 5.6 / 6.6 | 21.1 N·mm/rad |
+| `t60`, tool's straight taper | 18.13 / 18.40 | 33.3 / 34.0 | 55.8 N·mm/rad |
+
+**Checks.** Mesh: thin arm 3.27 / 3.29 / 3.30 at 126k / 215k / 315k dofs; `t60`
+17.70 with 8 and 12 layers. A straight bar (16 × 8 mm, `--check-bar`) reproduces
+beam theory for both bendings and Saint-Venant torsion to 0.3–1 %. ν = 0.48
+lowers the ratios by 3 % (3.20, 17.1). With the notches filled (`--fill`) the
+joints become 7–10× stiffer in torsion and 380–600× in bending, so the units
+take 10–15 % of the torsion compliance of a joint and almost none of the
+bending.
+
+**What it means.** The ligament under the notch is short, so it twists more like
+a plate clamped at both ends than like a long strip, and its torsion stiffness
+grows with its width. The wider 0.6 units therefore gain far more than the thin
+ones. At 17.7, `t60` wraps with a mean pull-off of 6.33 N against 2.46 N at 1.4
+and 8.63 N rigid (`experiment_torsion.py`, 256 scenarios, 40 N cap). For
+self-similar units k_b scales with γ^−3 from joint to joint (the export uses
+γ^−2, which matches the tool's straight taper). The models' bending stiffness
+(5 N·m/rad × γ^−2 at joint 2 of the thin arm, 3× that for `t60`) corresponds to
+E ≈ 230 MPa in this FEM; eSUN gives no modulus for eTPU-95A, so the bench (A1)
+has to settle the absolute value.
+
+**Limitations.** Linear elasticity and an isotropic material. A printed joint is
+anisotropic (weaker between layers), which can lower the torsion stiffness. The
+cables, their tension and contact between the units are not modelled (the
+protocol's "torsion with tensioned cables" test covers that). The two-strip
+layer of the README's requirements table has not been modelled.
+
+```bash
+python fem/hinge_stiffness.py --check-bar
+python fem/hinge_stiffness.py --case std t60 t60d                       # about 70 s per case
+python fem/hinge_stiffness.py --case std t60 --taper tool
+python fem/hinge_stiffness.py --case std --hmin 0.15 --nx 10            # mesh check
+python fem/hinge_stiffness.py --case std t60 t60d --fill                # notches filled
+python fem/hinge_stiffness.py --case std t60 --nu 0.48
+```
+
+Results: `results/hinge_stiffness.json` (one entry per case and mesh).
+

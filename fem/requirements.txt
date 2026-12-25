@@ -4,3 +4,5 @@ mkl==2026.2.2
 numpy==2.4.6
 pypardiso==0.4.7
 scipy==1.17.1
+scikit-fem==12.0.2  # hinge_stiffness.py
+gmsh>=4.13          # hinge_stiffness.py; the PyPI wheel needs libGLU (headless: gmsh nox SDK, see the script)

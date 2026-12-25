@@ -122,6 +122,8 @@
 
 **绳张紧时的扭转**：两根绳同时拉相同的力（0、10、20 N，臂不卷曲），重复关节 1 的扭转测试。绳张紧后相邻单元可能互相顶住，使扭转刚度变大，仿真里没有这一项。
 
+**有限元预测**（`fem/hinge_stiffness.py`，设计工具默认关节，各向同性材料，ν = 0.45）：扭弯比 k_t/k_b 在 0.2 厚臂上为 3.3，t60 为 17.7，t60d 为 16.0；面外弯曲与弯曲之比为 4.3、32、29。打印件层间结合较弱，实测扭转刚度可能更低；实测值明显低于上面的数，说明打印方向或参数需要调整。
+
 **记录**：`templates/joint_stiffness.csv`，每个载荷级一行。mode 填 bend 或 twist，loading 填 load 或 unload。torque_nmm 可以留空，脚本会按 mass_g × 9.81e-3 × lever_mm 计算；扭转用力偶加载时，lever_mm 填 2r（60 mm）。
 
 **处理**：`python experiments/fit_joint_stiffness.py data/joint_stiffness.csv`。脚本输出每个关节的弯曲刚度 k_b、扭转刚度 k_t（N·mm/rad）、比值 k_t/k_b，以及弯曲刚度随尺寸的缩放指数。
