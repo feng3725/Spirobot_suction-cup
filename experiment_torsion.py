@@ -2,7 +2,10 @@
 
 Every joint gets a second hinge about the arm axis whose stiffness is `ratio`
 times the joint's bending stiffness (experiment_checks.add_torsion). For a
-thin elastic strip, ratio = 4G/E = 2/(1+nu), about 1.4 for TPU (nu 0.45).
+long thin elastic strip, ratio = 4G/E = 2/(1+nu), about 1.4 for TPU (nu 0.45).
+The design tool's joint is a short ligament, not a long strip: a linear FEM of
+it (fem/hinge_stiffness.py, 2026-12-24) gives 3.3 for the thin arm and 17.7
+for t60 (16.0 for t60d), which is why 17.7 is in the t60 sweep.
 ratio inf = rigid in torsion (the model used before 2026-12-10).
 
 Wrapping in the final conditions: arm friction 0.7 (TPU), gravity on (the
